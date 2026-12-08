@@ -16,6 +16,7 @@ CPUS="${CPUS:-8}"
 MEM="${MEM:-32G}"
 TIME_LIMIT="${TIME_LIMIT:-04:00:00}"
 VLLM_MAX_MODEL_LEN="${VLLM_MAX_MODEL_LEN:-8192}"
+VLLM_HEALTH_TIMEOUT="${VLLM_HEALTH_TIMEOUT:-900}"
 VLLM_PORT="${VLLM_PORT:-8000}"
 RAG_GATEWAY_PORT="${RAG_GATEWAY_PORT:-8088}"
 EMBEDDING_MODEL="${EMBEDDING_MODEL:-all-MiniLM-L6-v2}"
@@ -46,6 +47,7 @@ Options:
   --mem <size>                Host RAM (default: 32G)
   --time <HH:MM:SS>           Slurm walltime (default: 04:00:00)
   --max-model-len <tokens>    vLLM max model length (default: 8192)
+  --vllm-health-timeout <sec> Seconds to wait for vLLM startup (default: 900)
   --port <port>               FastAPI gateway port (default: 8088)
   --vllm-port <port>          Loopback vLLM port inside the job (default: 8000)
   --smoke-only                Run automated checks inside Slurm job then exit (KEEPALIVE=false)
@@ -94,6 +96,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --max-model-len)
             VLLM_MAX_MODEL_LEN="$2"
+            shift 2
+            ;;
+        --vllm-health-timeout)
+            VLLM_HEALTH_TIMEOUT="$2"
             shift 2
             ;;
         --port)
@@ -148,6 +154,7 @@ export PYTHONPATH="${PROJECT_ROOT}:${PYTHONPATH:-}"
 export VLLM_MODEL
 export VLLM_PORT
 export VLLM_MAX_MODEL_LEN
+export VLLM_HEALTH_TIMEOUT
 export VLLM_TEMPERATURE="${VLLM_TEMPERATURE:-0}"
 export VLLM_MAX_TOKENS="${VLLM_MAX_TOKENS:-768}"
 export VLLM_TENSOR_PARALLEL="${VLLM_TENSOR_PARALLEL:-${GPUS}}"
