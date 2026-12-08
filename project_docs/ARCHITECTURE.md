@@ -503,12 +503,35 @@ Privacy and state rules:
 
 ### Hosted vLLM on HPC
 
-The next operator Slurm session uses `RAG_CORPUS_PROFILE=full-corpus` with
-`vector_index/full_corpus_20261013_v1` and `SERVICE_NOW_DATA_PATH=/dev/null`. This selects the
-full-corpus prompt and authority rules as well as retrieval; the guide-only local trial does not
-set the HPC scope. Follow the [full-corpus preflight and combined-job procedure](
-phase3_hpc_openwebui_report.md#next-operator-session-full-corpus), then verify the live `/health`
-profile, index and backing model before testing. Agent access to Amarel requires explicit approval.
+The active on-prem operator path uses `RAG_CORPUS_PROFILE=full-corpus` with
+`vector_index/full_corpus_20261013_v1`, `SERVICE_NOW_DATA_PATH=/dev/null`, and
+`VLLM_MAX_MODEL_LEN=8192` in a single combined `gpu-redhat` Slurm allocation. Agent access to
+Amarel requires explicit human approval; the operator syncs and submits using three repeatable
+scripts:
+
+1. From the laptop (on VPN), sync allowlisted code, built `/ui` assets, and the trusted index
+   (strictly excluding `docs/servicenow/` and `.env`):
+
+   ```bash
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new --dry-run
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new
+   ```
+
+2. On Amarel, prepare `.venv` once (if not already built) and run login-node preflight + submit:
+
+   ```bash
+   scripts/deployment/hpc/setup_hpc.sh
+   scripts/deployment/hpc/submit_amarel_e2e.sh \
+     --model /path/to/staged-hf-model-dir --prefetch-embeddings
+   ```
+
+   `submit_amarel_e2e.sh` validates `config.json`, the `full-corpus` manifest, prompt scope, and
+   the offline MiniLM embedding cache before submitting `run_amarel_full_corpus.sbatch`. The Slurm
+   job starts loopback vLLM (`127.0.0.1:8000`) and the FastAPI gateway (`0.0.0.0:8088`), checks
+   `/health`, `/v1/models`, `/ui`, and a sourced `/v1/chat/completions` call, then prints the
+   laptop SSH tunnel, browser `/ui`, and `run_v1_acceptance.py` smoke commands.
+
+Separately scheduled vLLM + gateway scripts also remain available in `scripts/deployment/hpc/`:
 
 GPU Slurm entrypoints default to the `gpu-redhat` partition. The current PyTorch/vLLM wheels require
 RHEL9-era system libraries such as GLIBC 2.28+, so the older `gpu` partition is not a supported

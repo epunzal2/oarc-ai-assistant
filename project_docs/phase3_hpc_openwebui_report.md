@@ -88,6 +88,41 @@ confirmed Hugging Face-format model directory. Select GPU resources and model co
 appropriate to that model during the cluster preflight; the historical 8B result does not verify
 a larger model's memory requirements or availability.
 
+### Repeatable 3-step operator workflow (preferred)
+
+Use the dedicated sync and submission scripts instead of manually exporting environment variables:
+
+1. **From your laptop (on VPN):** sync allowlisted code, built `/ui` assets, and the trusted
+   `full_corpus_20261013_v1` index (strictly excluding `docs/servicenow/` and `.env`):
+
+   ```bash
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new --dry-run
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new
+   ```
+
+   Use `--code-only` on subsequent code iterations to skip re-syncing the 78 MB index.
+
+2. **On the Amarel login node:** validate the staged HF model directory, `full-corpus` manifest,
+   prompt scope, and offline MiniLM cache, then submit `run_amarel_full_corpus.sbatch` on
+   `gpu-redhat` (defaults: `VLLM_MAX_MODEL_LEN=8192`, `VLLM_TEMPERATURE=0`, `VLLM_MAX_TOKENS=768`,
+   `HF_HUB_OFFLINE=1`, loopback vLLM):
+
+   ```bash
+   cd /scratch/$USER/oarc-ai-assistant
+   scripts/deployment/hpc/submit_amarel_e2e.sh \
+     --model /path/to/staged-hf-model-dir \
+     --prefetch-embeddings
+   ```
+
+   Add `--preflight-only` to test configuration without queueing GPU time, or `--smoke-only` to run
+   the automated checks and exit immediately.
+
+3. **From your laptop:** follow the SSH tunnel command printed in `logs/amarel_rag_e2e_<node>_<id>.out`,
+   verify `/health` and `/ui`, and optionally run a 5-question live acceptance check against the
+   tunnel (`scripts/evaluation/run_v1_acceptance.py --base-url http://127.0.0.1:8088 --max-questions 5`).
+
+### Manual equivalent (historical reference)
+
 Run from the Amarel project directory, after activating its prepared environment:
 
 ```bash
