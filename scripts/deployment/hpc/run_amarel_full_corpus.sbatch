@@ -2,7 +2,7 @@
 #
 # Repeatable Amarel Slurm job for the active on-prem end-to-end path:
 #   - Full-corpus FAISS index (manifest-validated, offline)
-#   - Loopback vLLM model server on gpu-redhat
+#   - Loopback vLLM model server on gpu
 #   - FastAPI RAG gateway + first-party /ui chat surface
 #   - Automated /health, /v1/models, /ui, and sourced /v1/chat/completions checks
 #   - Printed SSH tunnel + browser /ui + laptop acceptance test commands
@@ -13,7 +13,7 @@
 #SBATCH --job-name=amarel_rag_e2e
 #SBATCH --output=logs/%x_%N_%j.out
 #SBATCH --error=logs/%x_%N_%j.err
-#SBATCH --partition=gpu-redhat
+#SBATCH --partition=gpu
 #SBATCH --gres=gpu:1
 #SBATCH --constraint='volta|adalovelace|ampere'
 #SBATCH --cpus-per-task=8
@@ -356,7 +356,7 @@ echo "Amarel Full-Corpus RAG E2E checks PASSED."
 echo "========================================================================"
 echo
 echo "1. On your laptop, open an SSH tunnel:"
-echo "   ssh -N -L ${RAG_GATEWAY_PORT}:${COMPUTE_HOST}:${RAG_GATEWAY_PORT} ${USER:-<your_netid>}@amarel-new"
+echo "   ssh -N -L ${RAG_GATEWAY_PORT}:${COMPUTE_HOST}:${RAG_GATEWAY_PORT} ${USER:-<your_netid>}@amarel"
 echo
 echo "2. Open the chat UI in your browser:"
 echo "   http://127.0.0.1:${RAG_GATEWAY_PORT}/ui"

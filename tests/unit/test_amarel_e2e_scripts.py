@@ -25,7 +25,7 @@ def test_sync_script_print_only_excludes_servicenow_and_secrets() -> None:
         [
             str(SYNC_SCRIPT),
             "--host",
-            "user@amarel-new",
+            "user@amarel",
             "--print-only",
         ],
         capture_output=True,
@@ -46,7 +46,7 @@ def test_sync_script_code_only_skips_index_transfer() -> None:
         [
             str(SYNC_SCRIPT),
             "--host",
-            "user@amarel-new",
+            "user@amarel",
             "--code-only",
             "--print-only",
         ],
@@ -65,7 +65,7 @@ def test_sync_script_rejects_prohibited_index_dir() -> None:
         [
             str(SYNC_SCRIPT),
             "--host",
-            "user@amarel-new",
+            "user@amarel",
             "--index-dir",
             "docs/servicenow/anything",
             "--print-only",
@@ -152,7 +152,7 @@ def test_submit_script_preflight_rejects_guide_only_index(tmp_path: Path) -> Non
 def test_run_amarel_full_corpus_sbatch_contracts() -> None:
     content = SBATCH_SCRIPT.read_text(encoding="utf-8")
 
-    assert "#SBATCH --partition=gpu-redhat" in content
+    assert "#SBATCH --partition=gpu" in content
     assert 'VLLM_HOST="${VLLM_HOST:-127.0.0.1}"' in content
     assert 'VLLM_MAX_MODEL_LEN="${VLLM_MAX_MODEL_LEN:-8192}"' in content
     assert 'RAG_CORPUS_PROFILE="${RAG_CORPUS_PROFILE:-full-corpus}"' in content

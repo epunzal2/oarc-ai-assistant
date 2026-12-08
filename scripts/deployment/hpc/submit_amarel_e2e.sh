@@ -10,7 +10,7 @@ PROJECT_ROOT="${PROJECT_ROOT:-$(cd -- "${SCRIPT_DIR}/../../.." && pwd)}"
 
 VLLM_MODEL="${VLLM_MODEL:-}"
 FAISS_INDEX_PATH="${FAISS_INDEX_PATH:-${PROJECT_ROOT}/vector_index/full_corpus_20261013_v1}"
-SLURM_PARTITION="${SLURM_PARTITION:-gpu-redhat}"
+SLURM_PARTITION="${SLURM_PARTITION:-gpu}"
 GPUS="${GPUS:-1}"
 CPUS="${CPUS:-8}"
 MEM="${MEM:-32G}"
@@ -31,7 +31,7 @@ Usage: scripts/deployment/hpc/submit_amarel_e2e.sh --model <hf-model-dir> [optio
 
 Validates the staged Hugging Face model directory, full-corpus FAISS manifest,
 prompt scope, and offline embedding cache before submitting the combined
-vLLM + FastAPI gateway Slurm job on gpu-redhat.
+vLLM + FastAPI gateway Slurm job on gpu.
 
 Required:
   --model <dir>               Staged Hugging Face-format model directory on Amarel
@@ -40,7 +40,7 @@ Required:
 Options:
   --index-dir <dir>           Full-corpus FAISS index directory
                               (default: <PROJECT_ROOT>/vector_index/full_corpus_20261013_v1)
-  --partition <name>          Slurm partition (default: gpu-redhat)
+  --partition <name>          Slurm partition (default: gpu)
   --gpus <count>              GPU count (default: 1)
   --cpus <count>              CPUs per task (default: 8)
   --mem <size>                Host RAM (default: 32G)

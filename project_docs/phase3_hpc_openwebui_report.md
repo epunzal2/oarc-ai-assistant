@@ -96,15 +96,15 @@ Use the dedicated sync and submission scripts instead of manually exporting envi
    `full_corpus_20261013_v1` index (strictly excluding `docs/servicenow/` and `.env`):
 
    ```bash
-   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new --dry-run
-   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel --dry-run
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel
    ```
 
    Use `--code-only` on subsequent code iterations to skip re-syncing the 78 MB index.
 
 2. **On the Amarel login node:** validate the staged HF model directory, `full-corpus` manifest,
    prompt scope, and offline MiniLM cache, then submit `run_amarel_full_corpus.sbatch` on
-   `gpu-redhat` (defaults: `VLLM_MAX_MODEL_LEN=8192`, `VLLM_TEMPERATURE=0`, `VLLM_MAX_TOKENS=768`,
+   `gpu` (defaults: `VLLM_MAX_MODEL_LEN=8192`, `VLLM_TEMPERATURE=0`, `VLLM_MAX_TOKENS=768`,
    `HF_HUB_OFFLINE=1`, loopback vLLM):
 
    ```bash
@@ -164,7 +164,7 @@ print("Sources:", len(manifest["sources"]), "Chunks:", manifest["chunk_count"])
 print("Index version:", manifest["index_version"])
 PY
 then
-  sbatch --partition=gpu-redhat --export=ALL \
+  sbatch --partition=gpu --export=ALL \
     scripts/deployment/hpc/run_phase3_openwebui_verification.sbatch
 else
   echo "Full-corpus preflight failed; job not submitted." >&2
@@ -205,7 +205,7 @@ Keep the Slurm job running, then create a tunnel from the laptop to the gateway 
 compute node:
 
 ```bash
-ssh -N -L 8088:gpu022.amarel.rutgers.edu:8088 ep523@amarel-new
+ssh -N -L 8088:gpu022.amarel.rutgers.edu:8088 ep523@amarel
 ```
 
 OpenWebUI should use:
@@ -241,7 +241,7 @@ Example:
 
 ```bash
 scripts/deployment/macos/run_openwebui_for_hpc.sh \
-  --login-host ep523@amarel-new \
+  --login-host ep523@amarel \
   --gateway-compute-host gpu022.amarel.rutgers.edu \
   --gateway-port 8088 \
   --local-gateway-port 8088 \
@@ -254,7 +254,7 @@ The workflow:
 1. Reuses an existing healthy tunnel or starts one equivalent to:
 
    ```bash
-   ssh -N -L 8088:gpu022.amarel.rutgers.edu:8088 ep523@amarel-new
+   ssh -N -L 8088:gpu022.amarel.rutgers.edu:8088 ep523@amarel
    ```
 
 2. Checks the tunneled gateway:

@@ -30,7 +30,7 @@ the trusted full-corpus FAISS index to Amarel while excluding docs/servicenow/,
 .env files, local models, logs, and scratch artifacts.
 
 Required:
-  --host <target>        SSH target (e.g., ep523@amarel-new) or set AMAREL_HOST
+  --host <target>        SSH target (e.g., ep523@amarel) or set AMAREL_HOST
 
 Options:
   --dest <remote-dir>    Remote project directory
@@ -47,16 +47,16 @@ Options:
 
 Examples:
   # Inspect exact transfer commands completely offline
-  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel-new --print-only
+  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel --print-only
 
   # Preview first sync against Amarel (code + full-corpus index)
-  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel-new --dry-run
+  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel --dry-run
 
   # Execute sync (code + full-corpus index)
-  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel-new
+  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel
 
   # Fast code-only resync after editing Python/scripts
-  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel-new --code-only
+  scripts/deployment/hpc/sync_to_amarel.sh --host ep523@amarel --code-only
 EOF
 }
 

@@ -79,21 +79,22 @@ def test_hpc_vllm_scripts_use_repo_local_venv() -> None:
         assert "conda activate" not in content
 
 
-def test_gpu_slurm_scripts_default_to_redhat_partition() -> None:
-    """GPU jobs need RHEL9 nodes for current PyTorch/vLLM wheels."""
+def test_gpu_slurm_scripts_default_to_gpu_partition() -> None:
+    """GPU Slurm entrypoints should target the current `gpu` partition, not `gpu-redhat`."""
 
     offenders = []
     for script_dir in GPU_SCRIPT_DIRS:
         for path in script_dir.glob("*.sbatch"):
             content = path.read_text(encoding="utf-8")
             if re.search(
-                r"#SBATCH\s+(?:--partition=|-p\s+)gpu(?:\s|$)",
+                r"#SBATCH\s+(?:--partition=|-p\s+)gpu-redhat(?:\s|$)",
                 content,
             ):
                 offenders.append(str(path))
-    submit_wrapper = HPC_SCRIPT_DIR / "submit_vllm_serve.sh"
-    wrapper_content = submit_wrapper.read_text(encoding="utf-8")
-    if 'SLURM_PARTITION:-gpu}' in wrapper_content:
-        offenders.append(str(submit_wrapper))
+    for wrapper_name in ("submit_vllm_serve.sh", "submit_amarel_e2e.sh"):
+        submit_wrapper = HPC_SCRIPT_DIR / wrapper_name
+        wrapper_content = submit_wrapper.read_text(encoding="utf-8")
+        if "SLURM_PARTITION:-gpu-redhat}" in wrapper_content:
+            offenders.append(str(submit_wrapper))
 
     assert offenders == []

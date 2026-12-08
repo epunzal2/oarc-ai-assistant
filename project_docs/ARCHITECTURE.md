@@ -505,7 +505,7 @@ Privacy and state rules:
 
 The active on-prem operator path uses `RAG_CORPUS_PROFILE=full-corpus` with
 `vector_index/full_corpus_20261013_v1`, `SERVICE_NOW_DATA_PATH=/dev/null`, and
-`VLLM_MAX_MODEL_LEN=8192` in a single combined `gpu-redhat` Slurm allocation. Agent access to
+`VLLM_MAX_MODEL_LEN=8192` in a single combined `gpu` Slurm allocation. Agent access to
 Amarel requires explicit human approval; the operator syncs and submits using three repeatable
 scripts:
 
@@ -513,8 +513,8 @@ scripts:
    (strictly excluding `docs/servicenow/` and `.env`):
 
    ```bash
-   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new --dry-run
-   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel-new
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel --dry-run
+   scripts/deployment/hpc/sync_to_amarel.sh --host <netid>@amarel
    ```
 
 2. On Amarel, prepare `.venv` once (if not already built) and run login-node preflight + submit:
@@ -533,9 +533,8 @@ scripts:
 
 Separately scheduled vLLM + gateway scripts also remain available in `scripts/deployment/hpc/`:
 
-GPU Slurm entrypoints default to the `gpu-redhat` partition. The current PyTorch/vLLM wheels require
-RHEL9-era system libraries such as GLIBC 2.28+, so the older `gpu` partition is not a supported
-default for vLLM or GPU evaluation jobs.
+GPU Slurm entrypoints default to the `gpu` partition (following Amarel's RHEL9 migration from
+the earlier `gpu-redhat` transition partition).
 
 1. Prepare the HPC environment:
 
