@@ -198,3 +198,54 @@ def test_source_priority_retriever_can_wrap_plain_callables() -> None:
     result = retriever("How do I submit a Slurm batch job?")
 
     assert result == docs
+
+
+def test_active_rutgers_guides_outrank_historical_communications_archives() -> None:
+    archive = FakeDoc(
+        {
+            "source_group": "local",
+            "source": "docs/corpus/authoritative/rutgers/oarc-website/pages/communications-archive-02-17-2022.md",
+        }
+    )
+    help_page = FakeDoc(
+        {
+            "source_group": "local",
+            "source": "docs/corpus/authoritative/rutgers/oarc-website/pages/help-and-support.md",
+        }
+    )
+
+    docs = prioritize_documents([archive, help_page], "Where should I go for Amarel support help?")
+
+    assert docs == [help_page, archive]
+
+
+def test_low_signal_slurm_pages_and_pbs_external_docs_are_demoted_or_suppressed() -> None:
+    testimonials = FakeDoc(
+        {
+            "source_id": "slurm_documentation",
+            "source_group": "reference",
+            "source": "docs/slurm-23.02.7/markdown/html/testimonials.md",
+        }
+    )
+    sbatch = FakeDoc(
+        {
+            "source_id": "slurm_documentation",
+            "source_group": "reference",
+            "source": "docs/slurm-23.02.7/markdown/man/man1/sbatch.md",
+        }
+    )
+    pbs_external = FakeDoc(
+        {
+            "source_id": "ncar_hpc_docs",
+            "source_group": "external_hpc",
+            "source": "docs/corpus/staging/hpc_all_configured_sources_full/external_hpc/ncar_hpc_docs/en__latest__pbs__common-causes-of-job-failures.md",
+        }
+    )
+
+    docs = prioritize_documents(
+        [pbs_external, testimonials, sbatch],
+        "My Slurm batch job failed. What should I check first?",
+    )
+
+    assert docs == [sbatch, testimonials]
+    assert pbs_external not in docs

@@ -25,6 +25,25 @@ EXPLICIT_EXAMPLE_RE = re.compile(
     r"\bexternal\s+(?:example|examples|center|centers|hpc|cluster|site|docs|documentation)\b",
     re.IGNORECASE,
 )
+HISTORICAL_ARCHIVE_QUERY_RE = re.compile(
+    r"\b(archive|announcement|announcements|newsletter|workshop|workshops|event|events|"
+    r"201[6-9]|202[0-4])\b",
+    re.IGNORECASE,
+)
+SLURM_META_QUERY_RE = re.compile(
+    r"\b(testimonial|testimonials|coding style|job_submit_plugin|submit plugin|c api|rest api)\b",
+    re.IGNORECASE,
+)
+PBS_QUERY_RE = re.compile(r"\b(pbs|pbspro|qsub|qstat|torque)\b", re.IGNORECASE)
+_LOW_SIGNAL_SLURM_PAGES = (
+    "/testimonials.md",
+    "/news.md",
+    "/team.md",
+    "/coding_style.md",
+    "/job_submit_plugins.md",
+    "/plugins.md",
+    "/api.md",
+)
 LOCAL_GUIDE_FALLBACK_RE = re.compile(
     r"/scratch|"
     r"\b(login nodes?|compute nodes?|interactive jobs?|quick interactive|quick command|"
@@ -84,19 +103,35 @@ def prioritize_documents(docs: Iterable[Any], query: str) -> list[Any]:
     local_query = is_local_operational_query(query)
     slurm_query = is_slurm_behavior_query(query)
     allow_external = explicitly_allows_external_examples(query)
+    allow_archives = bool(HISTORICAL_ARCHIVE_QUERY_RE.search(str(query or "")))
+    allow_slurm_meta = bool(SLURM_META_QUERY_RE.search(str(query or "")))
+    allow_pbs = bool(PBS_QUERY_RE.search(str(query or "")))
     scored: list[tuple[float, int, Any]] = []
 
     for index, doc in enumerate(doc_list):
         metadata = getattr(doc, "metadata", {}) or {}
         source_group = str(metadata.get("source_group") or "")
+        source_path = str(metadata.get("source") or "").lower()
         if (
             local_query
             and source_group == "external_hpc"
             and not allow_external
         ):
             continue
+        if (
+            source_group == "external_hpc"
+            and not allow_pbs
+            and ("__pbs__" in source_path or "/pbs/" in source_path)
+        ):
+            continue
 
-        score = _authority_score(metadata, local_query=local_query, slurm_query=slurm_query)
+        score = _authority_score(
+            metadata,
+            local_query=local_query,
+            slurm_query=slurm_query,
+            allow_archives=allow_archives,
+            allow_slurm_meta=allow_slurm_meta,
+        )
         scored.append((score, index, doc))
 
     scored.sort(key=lambda item: (-item[0], item[1]))
@@ -157,7 +192,14 @@ class LocalGuideFallbackRetriever:
         return self.invoke(query)
 
 
-def _authority_score(metadata: dict[str, Any], *, local_query: bool, slurm_query: bool) -> float:
+def _authority_score(
+    metadata: dict[str, Any],
+    *,
+    local_query: bool,
+    slurm_query: bool,
+    allow_archives: bool = False,
+    allow_slurm_meta: bool = False,
+) -> float:
     source_id = str(metadata.get("source_id") or "")
     source_group = str(metadata.get("source_group") or "")
     trust_tier = str(metadata.get("trust_tier") or "")
@@ -185,11 +227,21 @@ def _authority_score(metadata: dict[str, Any], *, local_query: bool, slurm_query
     if metadata.get("local_conflict_risk") == "high":
         score -= 5.0
     source_path = str(metadata.get("source") or "")
-    if local_query and source_group == "local" and any(
+    source_lower = source_path.lower()
+    is_historical_archive = (
+        "communications-archive" in source_lower or "/events/event-" in source_lower
+    )
+    if local_query and source_group == "local" and not is_historical_archive and any(
         root in source_path for root in ("docs/google_sites_guide/", "docs/corpus/authoritative/")
     ):
-        # Saved policy pages precede imported support templates within the local tier.
+        # Active canonical policy pages precede imported templates and old news archives.
         score += 30.0
+    if is_historical_archive and not allow_archives:
+        # Dated 2017-2024 newsletters/events must not outrank active guides or help pages.
+        score -= 140.0
+    if not allow_slurm_meta and any(source_lower.endswith(page) for page in _LOW_SIGNAL_SLURM_PAGES):
+        # Non-procedural Slurm pages (testimonials, news, plugin API) should not crowd out manuals.
+        score -= 120.0
     return score
 
 

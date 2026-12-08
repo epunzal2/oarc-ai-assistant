@@ -156,6 +156,9 @@ def test_run_amarel_full_corpus_sbatch_contracts() -> None:
     assert 'VLLM_HOST="${VLLM_HOST:-127.0.0.1}"' in content
     assert 'VLLM_MAX_MODEL_LEN="${VLLM_MAX_MODEL_LEN:-8192}"' in content
     assert 'RAG_CORPUS_PROFILE="${RAG_CORPUS_PROFILE:-full-corpus}"' in content
+    assert 'RAG_RETRIEVAL_MODE="${RAG_RETRIEVAL_MODE:-hybrid}"' in content
+    assert 'RAG_MAX_CONTEXT_TOKENS="${RAG_MAX_CONTEXT_TOKENS:-4000}"' in content
+    assert 'RAG_MAX_CONTEXT_CHARS="${RAG_MAX_CONTEXT_CHARS:-16000}"' in content
     assert 'SERVICE_NOW_DATA_PATH="${SERVICE_NOW_DATA_PATH:-/dev/null}"' in content
     assert 'HF_HUB_OFFLINE="${HF_HUB_OFFLINE:-1}"' in content
     assert 'TRANSFORMERS_OFFLINE="${TRANSFORMERS_OFFLINE:-1}"' in content

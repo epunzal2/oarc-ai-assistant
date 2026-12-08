@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -301,20 +302,51 @@ def expand_sections(documents: list[Document]) -> list[Document]:
     return output
 
 
+def _estimate_tokens(text: str, encoding: Any) -> int:
+    """Count tokens using tiktoken when available, else ~4 chars/token offline."""
+    if encoding is not None:
+        return len(encoding.encode(text))
+    return math.ceil(len(text) / 4) if text else 0
+
+
 def format_evidence(documents: list[Document], *, char_limit: int, token_limit: int | None,
                     encoding: Any) -> tuple[str, list[Document]]:
-    """Admit whole sections only; citations correspond to exactly the admitted evidence."""
+    """Admit whole sections within budget; fall back to a bounded top section if all exceed it."""
     parts, admitted = [], []
+    formatted_items: list[tuple[str, str, Document]] = []
     for doc in documents:
         label = f"[{doc.metadata.get('source', '')} | {doc.metadata.get('section_heading', '')}]"
         if doc.metadata.get("corpus_profile") == FULL_PROFILE:
             label += (f" [authority={doc.metadata.get('source_group', 'unknown')}; "
                       f"example_only={doc.metadata.get('example_only', False)}]")
         section = label + "\n" + doc.page_content
+        formatted_items.append((label, section, doc))
         candidate = "\n\n".join([*parts, section])
-        tokens = len(encoding.encode(candidate)) if encoding else len(candidate)
+        tokens = _estimate_tokens(candidate, encoding)
         if len(candidate) > char_limit or (token_limit and tokens > token_limit):
             continue
         parts.append(section)
         admitted.append(doc)
+
+    # Never drop ALL retrieved evidence when every candidate parent section alone
+    # exceeds the budget; admit a cleanly bounded prefix of the highest-ranked section.
+    if not admitted and formatted_items:
+        label, _, top_doc = formatted_items[0]
+        effective_chars = char_limit
+        if token_limit:
+            effective_chars = min(effective_chars, max(256, token_limit * 4))
+        suffix = "\n...[truncated]"
+        prefix = label + "\n"
+        body_budget = max(0, effective_chars - len(prefix) - len(suffix))
+        if body_budget > 0:
+            body = str(top_doc.page_content or "")
+            sliced = body[:body_budget].rstrip()
+            # Prefer breaking on a newline boundary when we keep at least half the budget.
+            nl = sliced.rfind("\n")
+            if nl >= body_budget // 2:
+                sliced = sliced[:nl].rstrip()
+            bounded_body = sliced + suffix if len(body) > len(sliced) else sliced
+            bounded_doc = Document(page_content=bounded_body, metadata=dict(top_doc.metadata))
+            return prefix + bounded_body, [bounded_doc]
+
     return "\n\n".join(parts), admitted

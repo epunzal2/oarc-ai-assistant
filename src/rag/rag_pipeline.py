@@ -268,7 +268,10 @@ def create_rag_chain(
                 vector_retriever = vector_store.as_retriever(
                     search_kwargs={"k": config.RAG_VECTOR_TOP_K}
                 )
-            keyword_retriever = get_keyword_retriever(k=config.RAG_KEYWORD_TOP_K)
+            keyword_retriever = (
+                get_docstore_keyword_retriever(vector_retriever, k=config.RAG_KEYWORD_TOP_K)
+                or get_keyword_retriever(k=config.RAG_KEYWORD_TOP_K)
+            )
             retriever = HybridRetriever(
                 vector_retriever=vector_retriever,
                 keyword_retriever=keyword_retriever,

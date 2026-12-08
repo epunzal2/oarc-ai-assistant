@@ -58,6 +58,27 @@ def test_whole_section_budget_does_not_cite_omitted_evidence():
     assert admitted == docs[1:] and "[b |" in text and "[a |" not in text
 
 
+def test_format_evidence_offline_token_estimate_and_bounded_fallback():
+    # 5,000 chars ~= 1,250 tokens; must NOT be rejected under a 4,000-token cap when encoding=None.
+    medium = Document(page_content="word " * 1000, metadata={"source": "docs/google_sites_guide/guide.md"})
+    text, admitted = knowledge.format_evidence([medium], char_limit=16000, token_limit=4000, encoding=None)
+    assert admitted == [medium] and "[docs/google_sites_guide/guide.md |" in text
+
+    # If EVERY retrieved section exceeds the budget on its own, admit a bounded prefix of #1
+    # rather than returning empty evidence (zero sources).
+    huge = Document(
+        page_content=("line of policy guidance\n" * 400),
+        metadata={"source": "docs/google_sites_guide/cluster_user_guide.md", "section_heading": "Limits"},
+    )
+    bounded_text, bounded_admitted = knowledge.format_evidence(
+        [huge], char_limit=400, token_limit=100, encoding=None
+    )
+    assert len(bounded_admitted) == 1
+    assert len(bounded_text) <= 400
+    assert bounded_text.endswith("...[truncated]")
+    assert "[docs/google_sites_guide/cluster_user_guide.md | Limits]" in bounded_text
+
+
 def test_manifest_rejects_tampered_index_before_loading_pickle(tmp_path):
     for name in ("index.pkl", "index.faiss"):
         (tmp_path / name).write_bytes(b"synthetic index")

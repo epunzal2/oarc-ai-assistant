@@ -162,6 +162,10 @@ export RAG_GATEWAY_LLM_PROVIDER="vllm"
 export RAG_GATEWAY_VECTOR_STORE="faiss"
 export RAG_GATEWAY_PORT
 export RAG_CORPUS_PROFILE="full-corpus"
+export RAG_RETRIEVAL_MODE="${RAG_RETRIEVAL_MODE:-hybrid}"
+export RAG_FINAL_TOP_K="${RAG_FINAL_TOP_K:-6}"
+export RAG_MAX_CONTEXT_TOKENS="${RAG_MAX_CONTEXT_TOKENS:-4000}"
+export RAG_MAX_CONTEXT_CHARS="${RAG_MAX_CONTEXT_CHARS:-16000}"
 export FAISS_INDEX_PATH
 export SERVICE_NOW_DATA_PATH="/dev/null"
 export EMBEDDING_MODEL
@@ -249,6 +253,7 @@ print(f"Profile:         {manifest['profile']}")
 print(f"Sources:         {len(manifest['sources'])}  Chunks: {manifest['chunk_count']}")
 print(f"Index version:   {manifest['index_version']}")
 print(f"Max model len:   {max_model_len}")
+print(f"Retrieval mode:  {os.environ['RAG_RETRIEVAL_MODE']} (top_k={os.environ['RAG_FINAL_TOP_K']})")
 PY
 
 if [[ "${PREFLIGHT_ONLY}" == "true" ]]; then
