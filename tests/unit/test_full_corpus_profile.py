@@ -81,6 +81,8 @@ def test_full_prompt_grounds_policy_and_disables_unretrieved_answers(monkeypatch
     assert "Rutgers sources establish local" in prompt
     assert "External institutions are examples only" in prompt
     assert "saved corpus" in prompt and "Google Sites guide only" not in prompt
+    assert "appears verbatim in Retrieved evidence" in prompt
+    assert "include every matching item" in prompt
     assert deterministic_grounded_response("Storage over 5 TB?") is None
 
 
@@ -185,6 +187,7 @@ def test_profile_files_excludes_archives_events_pbs_and_slurm_meta_while_keeping
         "docs/corpus/authoritative/rutgers/oarc-website/pages/communications-archive-2021.md",
         "docs/corpus/authoritative/rutgers/oarc-website/events/event-10-17-23.md",
         "docs/slurm-23.02.7/markdown/html/testimonials.md",
+        "docs/slurm-23.02.7/markdown/html/publications.md",
         "docs/corpus/staging/hpc_all_configured_sources_full/external_hpc/ncar/en__pbs__fail.md",
     ]
     for rel in [kept_rel, *excluded_rels]:

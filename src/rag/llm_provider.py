@@ -23,36 +23,39 @@ except Exception:  # pragma: no cover - best effort fallback
 
 logger = get_logger(__name__)
 
-# Cache loaded encoders (and offline load failures as None) keyed by
-# (id(tiktoken_module), encoding_name) so offline compute nodes do not retry
-# failing BPE downloads on every request and test monkeypatches stay isolated.
-_TIKTOKEN_ENCODER_CACHE: Dict[tuple[int, str], Any] = {}
+# Cache loaded encoders (and offline load failures as None) scoped to the active
+# tiktoken module object so offline compute nodes do not retry failing BPE
+# downloads on every request and test monkeypatches stay isolated without id() reuse.
+_TIKTOKEN_CACHE_OWNER: Any = None
+_TIKTOKEN_ENCODER_CACHE: Dict[str, Any] = {}
 
 
 def _get_tiktoken_encoder(enc_name: str) -> Any:
     """Return a cached tiktoken encoder or None if unavailable offline."""
+    global _TIKTOKEN_CACHE_OWNER
     if tiktoken is None:
         return None
-    cache_key = (id(tiktoken), enc_name)
-    if cache_key in _TIKTOKEN_ENCODER_CACHE:
-        return _TIKTOKEN_ENCODER_CACHE[cache_key]
+    if _TIKTOKEN_CACHE_OWNER is not tiktoken:
+        _TIKTOKEN_ENCODER_CACHE.clear()
+        _TIKTOKEN_CACHE_OWNER = tiktoken
+    if enc_name in _TIKTOKEN_ENCODER_CACHE:
+        return _TIKTOKEN_ENCODER_CACHE[enc_name]
 
     encoder = None
     try:
         encoder = tiktoken.get_encoding(enc_name)
     except Exception:
         if enc_name != "cl100k_base":
-            fallback_key = (id(tiktoken), "cl100k_base")
-            if fallback_key in _TIKTOKEN_ENCODER_CACHE:
-                encoder = _TIKTOKEN_ENCODER_CACHE[fallback_key]
+            if "cl100k_base" in _TIKTOKEN_ENCODER_CACHE:
+                encoder = _TIKTOKEN_ENCODER_CACHE["cl100k_base"]
             else:
                 try:
                     encoder = tiktoken.get_encoding("cl100k_base")
                 except Exception:
                     encoder = None
-                _TIKTOKEN_ENCODER_CACHE[fallback_key] = encoder
+                _TIKTOKEN_ENCODER_CACHE["cl100k_base"] = encoder
 
-    _TIKTOKEN_ENCODER_CACHE[cache_key] = encoder
+    _TIKTOKEN_ENCODER_CACHE[enc_name] = encoder
     return encoder
 
 

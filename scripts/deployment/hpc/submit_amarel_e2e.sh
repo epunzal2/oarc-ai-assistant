@@ -22,6 +22,11 @@ RAG_GATEWAY_PORT="${RAG_GATEWAY_PORT:-8088}"
 EMBEDDING_MODEL="${EMBEDDING_MODEL:-all-MiniLM-L6-v2}"
 EMBEDDING_MODEL_REVISION="${EMBEDDING_MODEL_REVISION:-1110a243fdf4706b3f48f1d95db1a4f5529b4d41}"
 KEEPALIVE="true"
+KEEPALIVE_EXPLICIT=false
+RUN_ACCEPTANCE="false"
+ACCEPTANCE_QUESTIONS="${AMAREL_ACCEPTANCE_QUESTIONS:-${PROJECT_ROOT}/data/evaluation/acceptance/full_corpus_20261013/session_questions.jsonl}"
+ACCEPTANCE_MAX_QUESTIONS="${AMAREL_ACCEPTANCE_MAX_QUESTIONS:-}"
+ACCEPTANCE_OUTPUT_DIR="${AMAREL_ACCEPTANCE_OUTPUT_DIR:-${PROJECT_ROOT}/logs/amarel_acceptance}"
 PREFLIGHT_ONLY=false
 PREFETCH_EMBEDDINGS=false
 SKIP_OFFLINE_EMBEDDING_CHECK=false
@@ -51,6 +56,16 @@ Options:
   --port <port>               FastAPI gateway port (default: 8088)
   --vllm-port <port>          Loopback vLLM port inside the job (default: 8000)
   --smoke-only                Run automated checks inside Slurm job then exit (KEEPALIVE=false)
+  --run-acceptance            Run the full-corpus acceptance suite inside the Slurm compute job
+                              against loopback 127.0.0.1 (no SSH tunnel needed); exits on completion
+                              unless --keep-alive is also set
+  --keep-alive                Keep vLLM + gateway running after --run-acceptance finishes
+  --acceptance-questions <p>  JSONL question file for --run-acceptance
+                              (default: data/evaluation/acceptance/full_corpus_20261013/session_questions.jsonl)
+  --acceptance-max-questions <N>
+                              Optional limit on number of questions for --run-acceptance
+  --acceptance-output-dir <d> Output directory for in-job acceptance artifacts
+                              (default: <PROJECT_ROOT>/logs/amarel_acceptance)
   --preflight-only            Run all preflight checks without submitting to Slurm
   --prefetch-embeddings       Download pinned MiniLM embedding revision into HF cache first
                               (run on login node with outbound access, then job runs offline)
@@ -112,7 +127,32 @@ while [[ $# -gt 0 ]]; do
             ;;
         --smoke-only)
             KEEPALIVE="false"
+            KEEPALIVE_EXPLICIT=true
             shift
+            ;;
+        --run-acceptance)
+            RUN_ACCEPTANCE="true"
+            if [[ "${KEEPALIVE_EXPLICIT}" != "true" ]]; then
+                KEEPALIVE="false"
+            fi
+            shift
+            ;;
+        --keep-alive)
+            KEEPALIVE="true"
+            KEEPALIVE_EXPLICIT=true
+            shift
+            ;;
+        --acceptance-questions)
+            ACCEPTANCE_QUESTIONS="$2"
+            shift 2
+            ;;
+        --acceptance-max-questions)
+            ACCEPTANCE_MAX_QUESTIONS="$2"
+            shift 2
+            ;;
+        --acceptance-output-dir)
+            ACCEPTANCE_OUTPUT_DIR="$2"
+            shift 2
             ;;
         --preflight-only)
             PREFLIGHT_ONLY=true
@@ -180,6 +220,10 @@ export GIT_PYTHON_REFRESH="quiet"
 export HF_HUB_OFFLINE="1"
 export TRANSFORMERS_OFFLINE="1"
 export AMAREL_KEEPALIVE="${KEEPALIVE}"
+export AMAREL_RUN_ACCEPTANCE="${RUN_ACCEPTANCE}"
+export AMAREL_ACCEPTANCE_QUESTIONS="${ACCEPTANCE_QUESTIONS}"
+export AMAREL_ACCEPTANCE_MAX_QUESTIONS="${ACCEPTANCE_MAX_QUESTIONS}"
+export AMAREL_ACCEPTANCE_OUTPUT_DIR="${ACCEPTANCE_OUTPUT_DIR}"
 
 if [[ "${PREFETCH_EMBEDDINGS}" == "true" ]]; then
     echo "Prefetching pinned embedding revision (${EMBEDDING_MODEL} @ ${EMBEDDING_MODEL_REVISION})..."

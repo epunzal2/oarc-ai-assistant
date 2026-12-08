@@ -54,23 +54,30 @@ changes per iteration, and measurable before/after results so progress stays evi
 4. **`src/rag/prompting.py`:** Updated the `full-corpus` / `google-sites` format instruction to adapt naturally to question intent (plain prose/bullets for policy/contact/conceptual questions; concise commands + steps only for CLI/procedural tasks; no invented prerequisites or URLs in `bash` blocks).
 5. **`scripts/deployment/hpc/submit_amarel_e2e.sh` & `run_amarel_full_corpus.sbatch`:** Set repeatable defaults to `RAG_RETRIEVAL_MODE=hybrid`, `RAG_FINAL_TOP_K=6`, `RAG_MAX_CONTEXT_TOKENS=4000`, `RAG_MAX_CONTEXT_CHARS=16000`.
 
-### Results (Pending Amarel Re-Run)
-- **Target A/B #1 (same model `Llama-3.1-8B-Instruct`):** Re-run 130-question suite to isolate the retrieval + budget + prompt lift from Iteration 0 (`113/130`, `3` zero-source).
-- **Target A/B #2 (model upgrade on 1× L40S 46 GB):** Stage and run `Qwen/Qwen2.5-14B-Instruct` (BF16, ~29.5 GB VRAM) or `Qwen/Qwen2.5-32B-Instruct-AWQ` (~19 GB VRAM) against the exact same 130-question suite.
+### Results — Iteration 1 (`20261208T181241Z`, `gpuk009`, `Qwen2.5-14B-Instruct` + `hybrid` top-6 on `v1`)
+- **Executed:** 130 / 130 (0 skipped)
+- **Pass / Fail:** **117 passed / 13 failed** (+4 net over Iter 0; **5 failures fixed**: `amarel_data_transfer`, `research_data_globus_connect`, `slurm_job_time_limit_behavior`, `slurm_requeue_preempted_job`, `slurm_sstat_running_job_metrics`; 1 keyword regression: `google_unseen_30`)
+- **Zero-source positives:** **0** (down from 3 — **`positive_rag_sources_present` gate PASSED**)
+- **Latency / TTFT:** p50 `8.14 s`, p95 `16.13 s` (gate `<= 30 s` **PASS**); p95 TTFT `4.03 s` (gate `<= 15 s` **PASS**; pure-Python BM25 adds ~1.7 s retrieval latency on 27k chunks)
+- **Qualitative Chat UI check:** Much more natural prose and accurate `--partition=gpu --gres=gpu:1` guidance; exposed stale `--constraint="pascal|volta"` in handcrafted `Using Ollama on Amarel` doc and remaining `communications-archive` noise in `v1` (`slurm_maintenance_status_check`).
 
 ---
 
-## Iteration 2 — Planned (Corpus Refresh `full_corpus_v2`)
-- Curate and ingest the sanitized Dec 8 Amarel Slurm snapshot (`Slurm 25.11.8`, real `main`/`gpu`/`oarc`/`mem` partitions and QoS limits) alongside `amarel-resource-limit-interpretation.md`.
-- Exclude low-value archive/PBS files at index-build time so `full_corpus_v2` is cleaner by construction.
-- Adjudicate the remaining SME priority review queue and move toward authenticated 5–10 user pilot readiness.
+## Iteration 2 — `full_corpus_20261208_v2` + Inverted-Index BM25 + RRF + Ranking & Prompt Fixes (2026-12-08, Ready to Sync)
+- **Authoritative Dec 8 Amarel doc** (`docs/corpus/authoritative/amarel/operations/amarel-slurm-partitions-and-limits-2026-12-08.md`): `Slurm 25.11.8`, `EL9.6`, general-access partitions, `ampere`/`adalovelace`/`volta` GPUs, clean GPU `sbatch`/`srun` examples, `sinfo -R` offline-node inspection, `https://it.rutgers.edu/research-computing/amarel-system-status/` maintenance check (`scontrol show res | grep aint`), and `help@oarc.rutgers.edu` (zero NetIDs or private owner queues).
+- **Corpus noise filtering (`src/rag/knowledge_profile.py`):** Excluded **414** build-time noise files (`236` past OARC events, `172` dated `communications-archive` newsletters, `5` Slurm meta pages including `publications.md`, `1` NCAR PBS doc) in `profile_files()` while preserving `v1` manifest rollback validation.
+- **Inverted-index BM25 (`src/rag/vector_store.py`):** Replaced per-query full-corpus scans in `KeywordRetriever` with inverted posting lists while preserving bit-for-bit identical ranking (~12–15× faster hybrid keyword retrieval).
+- **Reciprocal Rank Fusion (`src/rag/hybrid_retriever.py`):** Replaced naive concatenation (`[*vector_docs, *keyword_docs]`) with `rrf_merge_documents()` so top keyword matches aren't buried behind tail vector candidates within the same authority tier.
+- **Authority ranking (`src/rag/retrieval_policy.py`):** Added `gpu`/`gpus`/`gres`/`offline nodes`/`maintenance`/`system status`/`research data`/help-request intents to `LOCAL_OPERATIONAL_RE`; boosted canonical Rutgers/Amarel docs unconditionally above staged `local_handcrafted` guides (stopping `azure_foundry_guide.md` and stale `ollama_guide.md` `--constraint="pascal|volta"` from outranking canonical docs); added `/publications.md` to low-signal Slurm demotions.
+- **Anti-hallucination & full-enumeration prompt guards (`src/rag/prompting.py`):** Forbade inventing any email/phone/URL not present verbatim in Retrieved evidence (targets `support_helpdesk` hallucination) and instructed enumerating every qualifying service/option from matched tables/lists (targets `google_unseen_30`).
+- Rebuilt `vector_index/full_corpus_20261208_v2` offline on laptop CPU (**714** deduplicated clean sources, **25,295** chunks) and validated both `v2` and `v1` manifests offline (`306/306` unit tests passing, `ruff` clean).
 
 ---
 
 ## Comparison Table
 
-| Iteration | Date | Model (1× L40S 46 GB) | Retrieval | Pass / 130 | Zero-Source | p50 / p95 Latency | p50 / p95 TTFT | Notes |
+| Iteration | Date | Model (1× L40S 46 GB) | Index & Retrieval | Pass / 130 | Zero-Source | p50 / p95 Latency | p95 TTFT | Notes |
 | --- | --- | --- | --- | ---: | ---: | --- | --- | --- |
-| Iter 0 | 2026-12-08 | `Llama-3.1-8B-Instruct` | `vector` (top 4) | `113 / 130` | `3` | `3.01 s / 6.01 s` | `154 ms / 2.67 s` | Baseline; hit offline 4× cap bug + archive/PBS noise + rigid prompt |
-| Iter 1a | Pending | `Llama-3.1-8B-Instruct` | `hybrid` (top 6) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Isolates code/retrieval/prompt fixes |
-| Iter 1b | Pending | `Qwen2.5-14B-Instruct` (or `32B-AWQ`) | `hybrid` (top 6) | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Measures larger-model lift on 1× L40S |
+| Iter 0 | 2026-12-08 | `Llama-3.1-8B-Instruct` | `v1` + `vector` (top 4) | `113 / 130` | `3` | `3.01 s / 6.01 s` | `2.67 s` | Baseline; offline 4× cap bug + archive/PBS noise + rigid prompt |
+| Iter 1 | 2026-12-08 | `Qwen2.5-14B-Instruct` | `v1` + `hybrid` (top 6) | `117 / 130` | `0` | `8.14 s / 16.13 s` | `4.03 s` | Zero-source gate PASSED; 5 failures fixed; much cleaner UI prose |
+| Iter 2 | Ready | `Qwen2.5-14B-Instruct` | `v2` (714 clean docs) + `hybrid` RRF + fast BM25 | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Removes 414 noise files + Dec 8 Amarel doc + RRF + inverted-index BM25 + ranking/prompt fixes |

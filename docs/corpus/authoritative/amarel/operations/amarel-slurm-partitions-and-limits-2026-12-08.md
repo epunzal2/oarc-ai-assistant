@@ -124,3 +124,12 @@ srun --partition=gpu --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=01:00:00 --
 ```bash
 sinfo -p gpu -o "%P %a %t %D %c %m %G %f"
 ```
+
+## Checking Offline Nodes, System Status, Maintenance Windows, and Support
+
+- **Offline or drained compute nodes:** Run `sinfo -R` (equivalent to `sinfo --list-reasons`) to list offline/down/drained nodes and the reason recorded by Slurm or OARC staff.
+- **Amarel system status & scheduled maintenance:** Check `https://it.rutgers.edu/research-computing/amarel-system-status/` for current cluster health and monthly maintenance windows (typically starting the third Tuesday of each month, from 08:00 ET on the first day through 23:59 ET on the second day). On Amarel, inspect active maintenance reservations before submitting long jobs with:
+  ```bash
+  scontrol show res | grep aint
+  ```
+- **OARC Helpdesk & Support:** Email `help@oarc.rutgers.edu` for cluster support, troubleshooting, private owner partition questions, or account/project authorization.

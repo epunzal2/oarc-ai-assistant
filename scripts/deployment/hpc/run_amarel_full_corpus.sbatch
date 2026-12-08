@@ -65,6 +65,12 @@ MLFLOW_ENABLED="${MLFLOW_ENABLED:-false}"
 TELEMETRY_ENABLED="${TELEMETRY_ENABLED:-false}"
 AMAREL_VERIFY_QUESTION="${AMAREL_VERIFY_QUESTION:-How do I submit a Slurm batch job on Amarel?}"
 AMAREL_KEEPALIVE="${AMAREL_KEEPALIVE:-true}"
+AMAREL_RUN_ACCEPTANCE="${AMAREL_RUN_ACCEPTANCE:-false}"
+AMAREL_ACCEPTANCE_QUESTIONS="${AMAREL_ACCEPTANCE_QUESTIONS:-${PROJECT_ROOT}/data/evaluation/acceptance/full_corpus_20261013/session_questions.jsonl}"
+AMAREL_ACCEPTANCE_MAX_QUESTIONS="${AMAREL_ACCEPTANCE_MAX_QUESTIONS:-}"
+AMAREL_ACCEPTANCE_OUTPUT_DIR="${AMAREL_ACCEPTANCE_OUTPUT_DIR:-${PROJECT_ROOT}/logs/amarel_acceptance}"
+AMAREL_ACCEPTANCE_MAX_P95_LATENCY_MS="${AMAREL_ACCEPTANCE_MAX_P95_LATENCY_MS:-30000}"
+AMAREL_ACCEPTANCE_MAX_P95_TTFT_MS="${AMAREL_ACCEPTANCE_MAX_P95_TTFT_MS:-15000}"
 
 generate_api_key() {
     if command -v python3 >/dev/null 2>&1; then
@@ -382,6 +388,31 @@ echo "5. To stop this allocation early:"
 echo "   scancel ${SLURM_JOB_ID:-<job_id>}"
 echo "========================================================================"
 echo
+
+if [[ "${AMAREL_RUN_ACCEPTANCE}" == "true" ]]; then
+    echo
+    echo "========================================================================"
+    echo "Running in-job acceptance suite against ${GATEWAY_LOCAL_URL} (no SSH tunnel needed)..."
+    echo "Questions:  ${AMAREL_ACCEPTANCE_QUESTIONS}"
+    echo "Output dir: ${AMAREL_ACCEPTANCE_OUTPUT_DIR}"
+    echo "========================================================================"
+    mkdir -p "${AMAREL_ACCEPTANCE_OUTPUT_DIR}"
+    ACCEPTANCE_CMD=(
+        python scripts/evaluation/run_v1_acceptance.py
+        --base-url "${GATEWAY_LOCAL_URL}"
+        --questions "${AMAREL_ACCEPTANCE_QUESTIONS}"
+        --output-dir "${AMAREL_ACCEPTANCE_OUTPUT_DIR}"
+        --max-p95-latency-ms "${AMAREL_ACCEPTANCE_MAX_P95_LATENCY_MS}"
+        --max-p95-ttft-ms "${AMAREL_ACCEPTANCE_MAX_P95_TTFT_MS}"
+        --include-full-answer
+    )
+    if [[ -n "${AMAREL_ACCEPTANCE_MAX_QUESTIONS}" ]]; then
+        ACCEPTANCE_CMD+=(--max-questions "${AMAREL_ACCEPTANCE_MAX_QUESTIONS}")
+    fi
+    ACCEPTANCE_EXIT=0
+    "${ACCEPTANCE_CMD[@]}" || ACCEPTANCE_EXIT=$?
+    echo "In-job acceptance suite finished (exit code: ${ACCEPTANCE_EXIT}; artifacts under ${AMAREL_ACCEPTANCE_OUTPUT_DIR})."
+fi
 
 if [[ "${AMAREL_KEEPALIVE}" == "true" ]]; then
     echo "Keeping vLLM and the RAG gateway alive until Slurm timeout or scancel."

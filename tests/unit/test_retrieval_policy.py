@@ -249,3 +249,62 @@ def test_low_signal_slurm_pages_and_pbs_external_docs_are_demoted_or_suppressed(
 
     assert docs == [sbatch, testimonials]
     assert pbs_external not in docs
+
+
+def test_gpu_and_canonical_local_docs_outrank_handcrafted_staging_and_slurm_publications() -> None:
+    query = "How should I request a GPU for a Slurm job?"
+    assert is_local_operational_query(query)
+
+    amarel_obs = FakeDoc(
+        {
+            "source_group": "local",
+            "source_id": "amarel_slurm_observed_reference",
+            "source": "docs/corpus/authoritative/amarel/operations/amarel-slurm-partitions-and-limits-2026-12-08.md",
+        }
+    )
+    ollama_handcrafted = FakeDoc(
+        {
+            "source_group": "local",
+            "retrieval_weight": 1.35,
+            "source": "docs/corpus/staging/hpc_all_configured_sources_full/local_handcrafted/amarel_hpc_guide/ollama/ollama_guide.md",
+        }
+    )
+    slurm_pubs = FakeDoc(
+        {
+            "source_id": "slurm_documentation",
+            "source_group": "reference",
+            "source": "docs/slurm-23.02.7/markdown/html/publications.md",
+        }
+    )
+    slurm_gres = FakeDoc(
+        {
+            "source_id": "slurm_documentation",
+            "source_group": "reference",
+            "source": "docs/slurm-23.02.7/markdown/html/gres.md",
+        }
+    )
+
+    docs = prioritize_documents([slurm_pubs, ollama_handcrafted, slurm_gres, amarel_obs], query)
+    assert docs == [amarel_obs, ollama_handcrafted, slurm_gres, slurm_pubs]
+
+
+def test_canonical_research_data_finder_outranks_handcrafted_azure_even_without_local_keyword() -> None:
+    azure_handcrafted = FakeDoc(
+        {
+            "source_group": "local",
+            "retrieval_weight": 1.35,
+            "source": "docs/corpus/staging/hpc_all_configured_sources_full/local_handcrafted/amarel_hpc_guide/azure/azure_foundry_guide.md",
+        }
+    )
+    data_finder = FakeDoc(
+        {
+            "source_group": "local",
+            "source": "docs/corpus/authoritative/rutgers/research-data-finder.md",
+        }
+    )
+
+    docs = prioritize_documents(
+        [azure_handcrafted, data_finder],
+        "Which services cover storage options over 5 TB?",
+    )
+    assert docs == [data_finder, azure_handcrafted]

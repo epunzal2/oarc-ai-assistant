@@ -319,13 +319,17 @@ the FAISS docstore when available, so cloud runs can keep transferring only the 
 index. It is controlled by `RAG_LOCAL_GUIDE_FALLBACK_ENABLED` and
 `RAG_LOCAL_GUIDE_FALLBACK_TOP_K`; final context remains capped by `RAG_FINAL_TOP_K`.
 
-`src/rag/hybrid_retriever.py` is the v1.1 opt-in retrieval path. With
-`RAG_RETRIEVAL_MODE=hybrid`, the runtime retrieves vector candidates and keyword candidates, merges
-and dedupes them by chunk/source/hash/content identity, applies the same authority policy, optionally
-cross-encoder reranks, and passes the final top K documents to the LLM. The default remains
-`RAG_RETRIEVAL_MODE=vector`. For distinctive named local guide questions, hybrid mode filters keyword
-candidates that do not contain those distinctive terms before merging, reducing the chance that
-generic Slurm/application chunks overpower a missing-document safety case.
+`src/rag/hybrid_retriever.py` is the v1.1 opt-in retrieval path (enabled by default in the Amarel
+Slurm E2E launchers). With `RAG_RETRIEVAL_MODE=hybrid`, the runtime retrieves vector candidates and
+inverted-index BM25 keyword candidates (`KeywordRetriever` built from the FAISS docstore for
+offline safety), fuses both rankings with Reciprocal Rank Fusion (`rrf_merge_documents`), applies
+authority policy (canonical Rutgers/Amarel docs ahead of staged `local_handcrafted` guides,
+historical archives, and low-signal Slurm meta pages, with GPU/GRES/status/helpdesk intents routed
+as local operational queries), optionally cross-encoder reranks, and passes the final top K
+documents to the LLM. The library default remains `RAG_RETRIEVAL_MODE=vector`. For distinctive
+named local guide questions, hybrid mode filters keyword candidates that do not contain those
+distinctive terms before merging, reducing the chance that generic Slurm/application chunks
+overpower a missing-document safety case.
 
 Hybrid and keyword/vector sizes are controlled by:
 

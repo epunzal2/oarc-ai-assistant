@@ -3,6 +3,7 @@
 import os
 import re
 import math
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from src.rag.knowledge_profile import (
 )
 
 logger = get_logger(__name__)
+_RAW_TOKEN_RE = re.compile(r"[a-z0-9_./-]+")
 
 
 @dataclass
@@ -27,81 +29,121 @@ class KeywordDocument:
 
 
 class KeywordRetriever:
-    """Small in-process BM25-style retriever for keyword and hybrid modes.
+    """In-process inverted-index BM25 retriever for keyword and hybrid modes.
 
     Scores and ranking are identical to tokenizing each document's full text
-    (``_document_text``), but term counts and lowercased text are cached per distinct
-    metadata value. Versioned indexes repeat each section's ``parent_text`` on every
-    chunk; tokenizing those copies separately took several GB of RAM and every query
-    rescanned about 1 GB of joined metadata.
+    (``_document_text``), but term counts and substring token sets are cached per
+    distinct metadata value and queried through inverted posting lists rather than
+    scanning all ~25k chunks per request.
     """
 
     def __init__(self, documents, *, k=4):
         self.documents = documents
         self.k = k
-        count_cache = {}
-        lower_cache = {}
-        self._doc_counts = []
-        self._doc_lengths = []
-        self._doc_lowered = []
-        document_frequency = {}
-        for doc in documents:
+        count_cache: dict[str, dict[str, int]] = {}
+        meta_str_docs: dict[str, list[int]] = defaultdict(list)
+        postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        page_raw_postings: dict[str, list[int]] = defaultdict(list)
+        doc_lengths: list[int] = []
+
+        for index, doc in enumerate(documents):
             page = str(getattr(doc, "page_content", ""))
-            values = [str(value) for value in getattr(doc, "metadata", {}).values()]
-            parts = [_term_counts(page)]
-            for value in values:
+            page_counts = _term_counts(page)
+            for token in _raw_tokens(page):
+                page_raw_postings[token].append(index)
+
+            total_counts = dict(page_counts)
+            doc_len = sum(page_counts.values())
+            seen_meta: set[str] = set()
+            for raw_value in getattr(doc, "metadata", {}).values():
+                value = str(raw_value)
                 counts = count_cache.get(value)
                 if counts is None:
                     counts = count_cache[value] = _term_counts(value)
-                parts.append(counts)
-            parts = tuple(part for part in parts if part)
-            self._doc_counts.append(parts)
-            self._doc_lengths.append(sum(sum(part.values()) for part in parts))
-            for token in set().union(*parts) if parts else ():
-                document_frequency[token] = document_frequency.get(token, 0) + 1
-            lowered = []
-            for value in values:
-                low = lower_cache.get(value)
-                if low is None:
-                    low = lower_cache[value] = value.lower()
-                lowered.append(low)
-            self._doc_lowered.append((page.lower(), tuple(lowered)))
+                for token, count in counts.items():
+                    total_counts[token] = total_counts.get(token, 0) + count
+                    doc_len += count
+                if value not in seen_meta:
+                    seen_meta.add(value)
+                    meta_str_docs[value].append(index)
+
+            doc_lengths.append(doc_len)
+            for token, tf in total_counts.items():
+                postings[token].append((index, tf))
+
+        meta_raw_sets: dict[str, set[int]] = defaultdict(set)
+        for value, doc_indices in meta_str_docs.items():
+            for token in _raw_tokens(value):
+                meta_raw_sets[token].update(doc_indices)
+
         total_docs = len(documents)
-        self._avgdl = sum(self._doc_lengths) / total_docs if total_docs else 0.0
+        self._doc_lengths = doc_lengths
+        self._avgdl = sum(doc_lengths) / total_docs if total_docs else 0.0
+        k1 = 1.5
+        b = 0.75
+        avgdl_safe = max(self._avgdl, 1.0)
+        self._norm_denoms = [k1 * (1 - b + b * dl / avgdl_safe) for dl in doc_lengths]
+        self._postings = dict(postings)
         self._idf = {
-            token: math.log(1 + (total_docs - frequency + 0.5) / (frequency + 0.5))
-            for token, frequency in document_frequency.items()
+            token: math.log(1 + (total_docs - len(doc_list) + 0.5) / (len(doc_list) + 0.5))
+            for token, doc_list in postings.items()
         }
+        self._meta_raw_postings = {
+            token: tuple(indices) for token, indices in meta_raw_sets.items()
+        }
+        self._page_raw_postings = {
+            token: tuple(indices) for token, indices in page_raw_postings.items()
+        }
+        self._meta_vocab = tuple(self._meta_raw_postings.keys())
+        self._page_vocab = tuple(self._page_raw_postings.keys())
+        self._doc_source_groups = tuple(
+            str((getattr(doc, "metadata", {}) or {}).get("source_group") or "")
+            for doc in documents
+        )
 
-    def invoke(self, query):
+    def invoke(self, query, *, source_group: str | None = None, k: int | None = None):
         query_terms = _terms(query)
-        unique_terms = set(query_terms)
-        hits = {}
+        unique_terms = list(dict.fromkeys(query_terms))
+        if not unique_terms:
+            return []
 
-        def contains(term, text):
-            # Shared strings (e.g. one parent_text on many chunks) are searched once per query.
-            key = (term, id(text))
-            found = hits.get(key)
-            if found is None:
-                found = hits[key] = term in text
-            return found
+        scores: dict[int, float] = defaultdict(float)
+        postings = self._postings
+        idf_map = self._idf
+        norm_denoms = self._norm_denoms
+        meta_raw_postings = self._meta_raw_postings
+        page_raw_postings = self._page_raw_postings
+        meta_vocab = self._meta_vocab
+        page_vocab = self._page_vocab
 
-        scored = []
-        for index, doc in enumerate(self.documents):
-            score = self._bm25_score(query_terms, index)
-            page_lower, metadata_lower = self._doc_lowered[index]
-            for term in unique_terms:
-                # Terms contain no whitespace, so a match in the space-joined metadata
-                # string is a match within one value.
-                in_metadata = any(contains(term, text) for text in metadata_lower)
-                if in_metadata:
-                    score += 0.5
-                if len(term) > 8 and (in_metadata or term in page_lower):
-                    score += 1.0
-            if score:
-                scored.append((score, doc))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        return [doc for _, doc in scored[: self.k]]
+        for term in unique_terms:
+            idf = idf_map.get(term)
+            if idf:
+                for index, tf in postings[term]:
+                    scores[index] += idf * (tf * 2.5) / (tf + norm_denoms[index])
+
+            meta_hits: set[int] = set()
+            for token in meta_vocab:
+                if term in token:
+                    meta_hits.update(meta_raw_postings[token])
+            for index in meta_hits:
+                scores[index] += 0.5
+
+            if len(term) > 8:
+                long_hits = set(meta_hits)
+                for token in page_vocab:
+                    if term in token:
+                        long_hits.update(page_raw_postings[token])
+                for index in long_hits:
+                    scores[index] += 1.0
+
+        items = scores.items()
+        if source_group is not None:
+            groups = self._doc_source_groups
+            items = ((index, score) for index, score in items if groups[index] == source_group)
+        ranked = sorted(items, key=lambda item: (-item[1], item[0]))
+        limit = self.k if k is None else k
+        return [self.documents[index] for index, _ in ranked[:limit]]
 
     def get_relevant_documents(self, query):
         return self.invoke(query)
@@ -109,22 +151,10 @@ class KeywordRetriever:
     def __call__(self, query):
         return self.invoke(query)
 
-    def _bm25_score(self, query_terms, index) -> float:
-        doc_len = self._doc_lengths[index]
-        if not query_terms or not doc_len:
-            return 0.0
-        k1 = 1.5
-        b = 0.75
-        parts = self._doc_counts[index]
-        score = 0.0
-        for term in set(query_terms):
-            tf = sum(part.get(term, 0) for part in parts)
-            if tf == 0:
-                continue
-            idf = self._idf.get(term, 0.0)
-            denominator = tf + k1 * (1 - b + b * doc_len / max(self._avgdl, 1.0))
-            score += idf * (tf * (k1 + 1)) / denominator
-        return score
+
+def _raw_tokens(text):
+    """Extract unique lowercased `[a-z0-9_./-]+` tokens of length > 2 (including stopwords)."""
+    return {token for token in _RAW_TOKEN_RE.findall(text.lower()) if len(token) > 2}
 
 
 def _term_counts(text):

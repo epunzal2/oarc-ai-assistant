@@ -169,3 +169,29 @@ def test_run_amarel_full_corpus_sbatch_contracts() -> None:
     assert 'get_status("/ui")' in content
     assert 'backend.get("corpus_profile")' in content
     assert "run_v1_acceptance.py" in content
+    assert 'AMAREL_RUN_ACCEPTANCE="${AMAREL_RUN_ACCEPTANCE:-false}"' in content
+
+
+def test_submit_script_supports_in_job_acceptance_flags(tmp_path: Path) -> None:
+    model_dir = tmp_path / "Mock-HF-Model"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text('{"model_type": "qwen2"}\n', encoding="utf-8")
+
+    result = subprocess.run(
+        [
+            str(SUBMIT_SCRIPT),
+            "--model",
+            str(model_dir),
+            "--run-acceptance",
+            "--acceptance-max-questions",
+            "5",
+            "--preflight-only",
+            "--skip-embedding-cache-check",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Preflight passed" in result.stdout

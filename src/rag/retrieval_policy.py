@@ -11,9 +11,12 @@ from typing import Any, Iterable
 LOCAL_OPERATIONAL_RE = re.compile(
     r"\b(local|amarel|rutgers|oarc|path|paths|scratch|home|project|projects|/work|"
     r"queue|queues|partition|partitions|qos|account|accounts|allocation|fairshare|"
-    r"module|modules|software version|support|helpdesk|globus collection|open ondemand|"
-    r"ood|mfa|vpn|license|licensed|data policy|quota|quotas|purge|backup|"
-    r"login nodes?|compute nodes?|interactive jobs?)\b",
+    r"gpu|gpus|gres|module|modules|software version|support|helpdesk|globus collection|"
+    r"open ondemand|ood|mfa|vpn|license|licensed|data policy|quota|quotas|purge|backup|"
+    r"login nodes?|compute nodes?|interactive jobs?|offline nodes?|maintenance|"
+    r"system status|research data)\b|"
+    r"\b(?:go|ask|need|get)\s+(?:for\s+)?help\b|"
+    r"\bcontact\s+(?:oarc|support|us)\b",
     re.IGNORECASE,
 )
 SLURM_BEHAVIOR_RE = re.compile(
@@ -39,6 +42,7 @@ _LOW_SIGNAL_SLURM_PAGES = (
     "/testimonials.md",
     "/news.md",
     "/team.md",
+    "/publications.md",
     "/coding_style.md",
     "/job_submit_plugins.md",
     "/plugins.md",
@@ -231,11 +235,20 @@ def _authority_score(
     is_historical_archive = (
         "communications-archive" in source_lower or "/events/event-" in source_lower
     )
-    if local_query and source_group == "local" and not is_historical_archive and any(
+    is_canonical_local = any(
         root in source_path for root in ("docs/google_sites_guide/", "docs/corpus/authoritative/")
-    ):
-        # Active canonical policy pages precede imported templates and old news archives.
+    )
+    is_staging_handcrafted = "/local_handcrafted/" in source_lower
+    if source_group == "local" and not is_historical_archive and is_canonical_local:
+        # Canonical Rutgers/OARC policy & operations pages always outrank staged
+        # handcrafted notes (e.g., azure/ollama guides) and historical archives.
         score += 30.0
+        if "docs/corpus/authoritative/amarel/" in source_path:
+            # Prefer fresh observed Amarel operational references over older guide snapshots.
+            score += 5.0
+    if source_group == "local" and is_staging_handcrafted:
+        # Keep app-specific handcrafted guides retrievable without hijacking canonical policy docs.
+        score -= 15.0
     if is_historical_archive and not allow_archives:
         # Dated 2017-2024 newsletters/events must not outrank active guides or help pages.
         score -= 140.0

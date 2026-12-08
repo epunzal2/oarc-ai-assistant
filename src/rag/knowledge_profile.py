@@ -35,6 +35,7 @@ INDEX_EXCLUDED_SLURM_META = (
     "/testimonials.md",
     "/news.md",
     "/team.md",
+    "/publications.md",
     "/coding_style.md",
 )
 FULL_CHUNKER_VERSION = "corpus-sections-v1"

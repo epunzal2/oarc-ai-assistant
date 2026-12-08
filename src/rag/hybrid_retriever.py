@@ -13,7 +13,11 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from src.rag.logger import get_logger
-from src.rag.retrieval_policy import prioritize_documents
+from src.rag.retrieval_policy import (
+    explicitly_allows_external_examples,
+    is_local_operational_query,
+    prioritize_documents,
+)
 
 logger = get_logger(__name__)
 _NAMED_LOCAL_GUIDE_RE = re.compile(
@@ -117,7 +121,23 @@ class HybridRetriever:
         keyword_docs = filter_keyword_candidates(query, raw_keyword_docs)
         retrieval_latency_ms = _elapsed_ms(retrieval_started)
 
-        merged = merge_documents([*vector_docs, *keyword_docs])
+        merged = rrf_merge_documents(vector_docs, keyword_docs)
+        local_supplement_count = 0
+        if (
+            is_local_operational_query(query)
+            and not explicitly_allows_external_examples(query)
+            and not any(
+                (getattr(doc, "metadata", {}) or {}).get("source_group") == "local"
+                for doc in merged
+            )
+        ):
+            local_docs = filter_keyword_candidates(
+                query,
+                _invoke_local_keyword_retriever(self.keyword_retriever, query, k=12),
+            )
+            if local_docs:
+                local_supplement_count = len(local_docs)
+                merged = rrf_merge_documents(merged, local_docs)
         policy_ranked = prioritize_documents(merged, query)
 
         rerank_started = time.perf_counter()
@@ -134,6 +154,7 @@ class HybridRetriever:
             "vector_candidate_count": len(vector_docs),
             "keyword_candidate_count": len(raw_keyword_docs),
             "keyword_filtered_count": len(raw_keyword_docs) - len(keyword_docs),
+            "local_supplement_count": local_supplement_count,
             "merged_count": len(merged),
             "reranked_count": reranked_count,
             "final_count": len(final_docs),
@@ -178,6 +199,46 @@ def merge_documents(docs: list[Any]) -> list[Any]:
         seen.add(identity)
         merged.append(doc)
     return merged
+
+
+def rrf_merge_documents(
+    vector_docs: list[Any],
+    keyword_docs: list[Any],
+    *,
+    rrf_k: int = 60,
+    vector_weight: float = 1.0,
+    keyword_weight: float = 1.0,
+) -> list[Any]:
+    """Fuse vector and keyword rankings with Reciprocal Rank Fusion (RRF).
+
+    Unlike naive concatenation (``[*vector_docs, *keyword_docs]``), RRF allows a
+    top-ranked exact keyword hit to outrank weak tail vector hits within the same
+    authority tier, while boosting documents corroborated by both retrievers.
+    """
+
+    scores: dict[str, float] = {}
+    docs_by_id: dict[str, Any] = {}
+    first_seen: dict[str, int] = {}
+    order = 0
+
+    for rank, doc in enumerate(vector_docs, start=1):
+        identity = doc_identity(doc)
+        if identity not in docs_by_id:
+            docs_by_id[identity] = doc
+            first_seen[identity] = order
+            order += 1
+        scores[identity] = scores.get(identity, 0.0) + vector_weight / (rrf_k + rank)
+
+    for rank, doc in enumerate(keyword_docs, start=1):
+        identity = doc_identity(doc)
+        if identity not in docs_by_id:
+            docs_by_id[identity] = doc
+            first_seen[identity] = order
+            order += 1
+        scores[identity] = scores.get(identity, 0.0) + keyword_weight / (rrf_k + rank)
+
+    ranked_ids = sorted(scores, key=lambda item: (-scores[item], first_seen[item]))
+    return [docs_by_id[identity] for identity in ranked_ids]
 
 
 def filter_keyword_candidates(query: str, docs: list[Any]) -> list[Any]:
@@ -244,6 +305,17 @@ def _invoke_retriever(retriever: Any, query: str) -> list[Any]:
     return list(retriever(query))
 
 
+def _invoke_local_keyword_retriever(retriever: Any, query: str, *, k: int) -> list[Any]:
+    """Query local-group keyword candidates when a local operational query returned none."""
+    invoke = getattr(retriever, "invoke", None)
+    if callable(invoke):
+        try:
+            return list(invoke(query, source_group="local", k=k))
+        except TypeError:
+            return []
+    return []
+
+
 def _distinctive_named_terms(query: str) -> list[str]:
     match = _NAMED_LOCAL_GUIDE_RE.search(str(query or ""))
     if not match:
@@ -278,5 +350,6 @@ __all__ = [
     "filter_keyword_candidates",
     "merge_documents",
     "retrieval_diagnostics",
+    "rrf_merge_documents",
     "source_id_for_doc",
 ]

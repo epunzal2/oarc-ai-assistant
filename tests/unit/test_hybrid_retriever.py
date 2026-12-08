@@ -6,7 +6,12 @@ from typing import Any
 
 import pytest
 
-from src.rag.hybrid_retriever import HybridRetriever, RetrievalSettings, doc_identity
+from src.rag.hybrid_retriever import (
+    HybridRetriever,
+    RetrievalSettings,
+    doc_identity,
+    rrf_merge_documents,
+)
 from src.rag.retrieval_policy import SourcePriorityRetriever
 
 
@@ -131,3 +136,49 @@ def test_source_priority_retriever_records_diagnostics_for_vector_only_path() ->
     assert result == docs
     assert retriever.last_retrieval_diagnostics["final_count"] == 1
     assert retriever.last_retrieval_diagnostics["final_source_ids"] == ["slurm"]
+
+
+def test_rrf_merge_promotes_top_keyword_hit_and_corroborated_docs() -> None:
+    v1 = FakeDoc("vec1", {"chunk_id": "v1", "source_group": "local"})
+    v2 = FakeDoc("vec2", {"chunk_id": "v2", "source_group": "local"})
+    v3 = FakeDoc("vec3", {"chunk_id": "v3", "source_group": "local"})
+    shared = FakeDoc("shared", {"chunk_id": "shared", "source_group": "local"})
+    kw1 = FakeDoc("kw1", {"chunk_id": "kw1", "source_group": "local"})
+
+    merged = rrf_merge_documents([v1, v2, v3, shared], [kw1, shared])
+    ids = [doc.metadata["chunk_id"] for doc in merged]
+
+    assert ids[0] == "shared"
+    assert ids.index("kw1") < ids.index("v2")
+    assert ids.index("kw1") < ids.index("v3")
+
+
+def test_hybrid_retriever_supplements_local_docs_when_local_operational_query_returns_only_slurm() -> None:
+    slurm = FakeDoc(
+        "Generic Slurm gres guide",
+        {"chunk_id": "slurm_gres", "source_id": "slurm_documentation", "source_group": "reference"},
+    )
+    local_gpu = FakeDoc(
+        "Request Amarel GPUs with --partition=gpu --gres=gpu:1",
+        {
+            "chunk_id": "amarel_gpu",
+            "source_group": "local",
+            "source": "docs/corpus/authoritative/amarel/operations/amarel-slurm-partitions-and-limits-2026-12-08.md",
+        },
+    )
+
+    class ScopedKeywordRetriever:
+        def invoke(self, query: str, *, source_group: str | None = None, k: int | None = None) -> list[FakeDoc]:
+            if source_group == "local":
+                return [local_gpu]
+            return [slurm]
+
+    retriever = HybridRetriever(
+        vector_retriever=ListRetriever([slurm]),
+        keyword_retriever=ScopedKeywordRetriever(),
+        settings=RetrievalSettings(final_top_k=2),
+    )
+
+    docs = retriever.invoke("How should I request a GPU for a Slurm job?")
+    assert [doc.metadata["chunk_id"] for doc in docs] == ["amarel_gpu", "slurm_gres"]
+    assert retriever.last_retrieval_diagnostics["local_supplement_count"] == 1
