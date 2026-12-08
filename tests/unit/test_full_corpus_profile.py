@@ -177,3 +177,23 @@ def test_full_suite_retains_historical_files_and_restores_capacity_evidence(tmp_
         "general", "owner", "special",
     ]
     assert before == [p.read_bytes() for p in (benchmark, unseen)]
+
+
+def test_profile_files_excludes_archives_events_pbs_and_slurm_meta_while_keeping_v1_rollback(tmp_path):
+    kept_rel = "docs/corpus/authoritative/amarel/operations/amarel-slurm-partitions.md"
+    excluded_rels = [
+        "docs/corpus/authoritative/rutgers/oarc-website/pages/communications-archive-2021.md",
+        "docs/corpus/authoritative/rutgers/oarc-website/events/event-10-17-23.md",
+        "docs/slurm-23.02.7/markdown/html/testimonials.md",
+        "docs/corpus/staging/hpc_all_configured_sources_full/external_hpc/ncar/en__pbs__fail.md",
+    ]
+    for rel in [kept_rel, *excluded_rels]:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Doc\n\nContent.\n", encoding="utf-8")
+
+    selected = [p.relative_to(tmp_path).as_posix() for p in knowledge.profile_files(tmp_path, "full-corpus")]
+    assert selected == [kept_rel]
+    # Historical v1 manifests still validate through source_path() for rollback safety.
+    for rel in excluded_rels:
+        assert knowledge.source_path(rel, "full-corpus") == rel

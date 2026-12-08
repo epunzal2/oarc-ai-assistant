@@ -31,6 +31,12 @@ FULL_CORPUS_ROOTS = (
     Path("docs/onboarding"),
 )
 MANAGEMENT_FILES = {"readme.md", "manifest.md", "crawl-report.md", "agents.md"}
+INDEX_EXCLUDED_SLURM_META = (
+    "/testimonials.md",
+    "/news.md",
+    "/team.md",
+    "/coding_style.md",
+)
 FULL_CHUNKER_VERSION = "corpus-sections-v1"
 CHUNKER_VERSION = "google-sections-v2"
 MANIFEST_FILE = "knowledge_manifest.json"
@@ -90,6 +96,19 @@ def source_path(source: str, profile: str | None = None) -> str:
     raise ValueError("Full corpus allowlist rejected the source")
 
 
+def _is_index_excluded_noise(path: Path) -> bool:
+    """Exclude dated news/event archives, PBS-only external docs, and Slurm meta pages from new builds.
+
+    Kept separate from `source_path()` so historical v1 manifests remain valid for rollback.
+    """
+    lower = path.as_posix().lower()
+    if "communications-archive" in lower or "/events/event-" in lower:
+        return True
+    if "__pbs__" in lower or "/pbs/" in lower:
+        return True
+    return any(lower.endswith(suffix) for suffix in INDEX_EXCLUDED_SLURM_META)
+
+
 def profile_files(repo_root: Path = Path("."), profile: str | None = None) -> list[Path]:
     """Enumerate approved ingestion roots without traversing prohibited paths or links."""
     if selected_profile(profile) == GOOGLE_PROFILE:
@@ -105,7 +124,8 @@ def profile_files(repo_root: Path = Path("."), profile: str | None = None) -> li
                                     and not (Path(parent) / name).is_symlink())
             for name in sorted(filenames):
                 path = Path(parent) / name
-                if name.endswith(".md") and name.lower() not in MANAGEMENT_FILES and not path.is_symlink():
+                if (name.endswith(".md") and name.lower() not in MANAGEMENT_FILES
+                        and not path.is_symlink() and not _is_index_excluded_noise(path)):
                     source_path(str(path), FULL_PROFILE)
                     paths.append(path)
     if not paths:
@@ -125,8 +145,8 @@ def source_manifest(documents: list[Document], profile: str | None = None) -> di
         sources.append({
             "path": source,
             "sha256": _sha(Path(doc.metadata["source"]).read_bytes()),
-            "source_url": doc.metadata.get("source_url") or None,
-            "captured_at": doc.metadata.get("captured_at") or None,
+            "source_url": str(doc.metadata["source_url"]) if doc.metadata.get("source_url") else None,
+            "captured_at": str(doc.metadata["captured_at"]) if doc.metadata.get("captured_at") else None,
             "metadata_hash": _sha(json.dumps(doc.metadata, sort_keys=True, default=str).encode()),
         })
     sources.sort(key=lambda item: item["path"])
