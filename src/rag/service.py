@@ -26,6 +26,32 @@ logger = get_logger(__name__)
 DEFAULT_GATEWAY_PROVIDER = "vllm"
 DEFAULT_VECTOR_STORE = "qdrant"
 SOURCE_SNIPPET_CHARS = 280
+SOURCE_SNIPPETS_ENV = "RAG_GATEWAY_EXPOSE_SOURCE_SNIPPETS"
+RESTRICTED_SOURCE_TITLE = "Restricted internal support source"
+RESTRICTED_SOURCE_GROUP = "restricted"
+RESTRICTED_SOURCE_TYPE = "internal_support_record"
+RESTRICTED_METADATA_KEYS = frozenset(
+    {
+        "incident_number",
+        "sys_id",
+        "opened_at",
+        "closed_at",
+        "sys_created_on",
+        "sys_updated_on",
+        "contact_type",
+        "service_offering",
+        "business_service",
+        "work_notes",
+        "comments",
+        "close_notes",
+    }
+)
+RESTRICTED_PATH_MARKERS = (
+    "docs/servicenow/",
+    "/docs/servicenow/",
+    "task_prepared.jsonl",
+    "task_cleaned.json",
+)
 
 
 @dataclass
@@ -65,7 +91,7 @@ class RAGService:
         self.provider_name = os.environ.get("RAG_GATEWAY_LLM_PROVIDER", provider_name)
         self.vector_store_type = os.environ.get("RAG_GATEWAY_VECTOR_STORE", vector_store_type)
 
-    def answer(self, question: str) -> RAGServiceResult:
+    def answer(self, question: str, *, history: list[dict[str, str]] | None = None) -> RAGServiceResult:
         """Run a non-streaming RAG request and log sanitized request metadata."""
 
         request_id = self.new_request_id()
@@ -90,7 +116,7 @@ class RAGService:
             )
 
         chain = self._get_chain()
-        result = chain.invoke(question)
+        result = chain.invoke({"question": question, "history": history} if history else question)
         answer = normalize_rag_answer(result)
         sources = extract_rag_sources(result)
         metadata = self._metadata(
@@ -108,7 +134,7 @@ class RAGService:
             metadata=metadata,
         )
 
-    def start_stream(self, question: str) -> RAGServiceStream:
+    def start_stream(self, question: str, *, history: list[dict[str, str]] | None = None) -> RAGServiceStream:
         """Start a streaming response, falling back to one chunk when needed."""
 
         request_id = self.new_request_id()
@@ -135,7 +161,7 @@ class RAGService:
         stream_answer = getattr(chain, "stream_answer", None)
 
         if callable(stream_answer):
-            stream_result = stream_answer(question)
+            stream_result = stream_answer({"question": question, "history": history} if history else question)
             context = (
                 list(stream_result.get("context") or [])
                 if isinstance(stream_result, dict)
@@ -154,7 +180,7 @@ class RAGService:
                 else {}
             )
         else:
-            result = chain.invoke(question)
+            result = chain.invoke({"question": question, "history": history} if history else question)
             answer = normalize_rag_answer(result)
             chunks = [answer] if answer else []
             sources = extract_rag_sources(result)
@@ -165,6 +191,7 @@ class RAGService:
             request_id=request_id,
             sources=sources,
         )
+        metadata.update(_chain_metadata(chain))
         metadata.update(stream_metadata)
         return RAGServiceStream(
             request_id=request_id,
@@ -216,6 +243,15 @@ class RAGService:
         return {
             "backing_provider": self.provider_name,
             "backing_model": provider_kwargs.get("model"),
+            "model_revision": os.environ.get("RAG_MODEL_REVISION") or None,
+            "code_bundle_hash": os.environ.get("RAG_CODE_BUNDLE_HASH") or None,
+            "embedding_revision": os.environ.get("EMBEDDING_MODEL_REVISION") or None,
+            "corpus_profile": os.environ.get("RAG_CORPUS_PROFILE", "legacy"),
+            "generation_settings": {
+                "temperature": provider_kwargs.get("temperature"),
+                "max_tokens": provider_kwargs.get("max_tokens"),
+            },
+            **(_chain_metadata(self._chain_instance) if self._chain_instance is not None else {}),
             "backing_base_url": provider_kwargs.get("base_url"),
             "backing_health_url": config.provider_health_url(self.provider_name),
             "vector_store_type": self.vector_store_type,
@@ -431,6 +467,7 @@ def _source_from_doc(doc: Any) -> dict[str, Any]:
     metadata = getattr(doc, "metadata", {}) or {}
     page_content = getattr(doc, "page_content", "") or ""
     source: dict[str, Any] = {}
+    restricted = _is_restricted_source(metadata)
 
     field_map = {
         "id": ("id", "document_id", "doc_id"),
@@ -438,6 +475,9 @@ def _source_from_doc(doc: Any) -> dict[str, Any]:
         "title": ("title", "source_title", "name"),
         "url": ("url", "canonical_url", "source_url"),
         "chunk_id": ("chunk_id",),
+        "section_heading": ("section_heading",),
+        "section_id": ("section_id",),
+        "corpus_profile": ("corpus_profile",),
         "score": ("score", "relevance_score"),
         "source_id": ("source_id",),
         "source_title": ("source_title",),
@@ -460,10 +500,87 @@ def _source_from_doc(doc: Any) -> dict[str, Any]:
         if value is not None and value != "":
             source[output_key] = value
 
-    snippet = " ".join(str(page_content).split())[:SOURCE_SNIPPET_CHARS]
-    if snippet:
-        source["snippet"] = snippet
+    if restricted:
+        source = _restricted_source_summary(source, metadata)
+    elif not _source_snippets_enabled():
+        if str(page_content or "").strip():
+            source["snippet_redacted"] = True
+            source["snippet_redaction_reason"] = "source_text_hidden_by_default"
+    else:
+        snippet = " ".join(str(page_content).split())[:SOURCE_SNIPPET_CHARS]
+        if snippet:
+            source["snippet"] = snippet
+
+    if _is_public_source_empty(source):
+        return {}
     return source
+
+
+def _source_snippets_enabled() -> bool:
+    value = os.environ.get(SOURCE_SNIPPETS_ENV)
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_restricted_source(metadata: dict[str, Any]) -> bool:
+    if metadata.get("restricted_source") is True or metadata.get("citation_safe") is False:
+        return True
+    visibility = str(metadata.get("source_visibility") or "").strip().lower()
+    if visibility in {"restricted", "private", "internal"}:
+        return True
+    group = str(metadata.get("source_group") or "").strip().lower()
+    if group in {"restricted", "internal_servicenow", "servicenow"}:
+        return True
+    if RESTRICTED_METADATA_KEYS & set(metadata):
+        return True
+    for key in ("source", "path", "file_path", "canonical_url", "url"):
+        value = metadata.get(key)
+        if isinstance(value, str) and _looks_like_restricted_path(value):
+            return True
+    return False
+
+
+def _looks_like_restricted_path(value: str) -> bool:
+    normalized = value.replace("\\", "/").lower()
+    return any(marker in normalized for marker in RESTRICTED_PATH_MARKERS)
+
+
+def _restricted_source_summary(
+    source: dict[str, Any],
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "title": RESTRICTED_SOURCE_TITLE,
+        "source_group": RESTRICTED_SOURCE_GROUP,
+        "source_type": RESTRICTED_SOURCE_TYPE,
+        "restricted_source": True,
+        "snippet_redacted": True,
+        "snippet_redaction_reason": "restricted_source",
+    }
+    chunk_id = source.get("chunk_id") or metadata.get("chunk_id")
+    if chunk_id:
+        summary["chunk_id"] = chunk_id
+    score = source.get("score") or metadata.get("score") or metadata.get("relevance_score")
+    if score not in (None, ""):
+        summary["score"] = score
+    return summary
+
+
+def _is_public_source_empty(source: dict[str, Any]) -> bool:
+    return not any(
+        key in source
+        for key in (
+            "id",
+            "source",
+            "title",
+            "url",
+            "chunk_id",
+            "source_id",
+            "source_title",
+            "canonical_url",
+            "snippet",
+            "restricted_source",
+        )
+    )
 
 
 def _first_metadata_value(metadata: dict[str, Any], keys: Sequence[str]) -> Any:

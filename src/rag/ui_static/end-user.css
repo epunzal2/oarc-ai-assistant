@@ -1,0 +1,30 @@
+html[data-ui-view="end-user"] .workspace {
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+}
+
+html[data-ui-view="end-user"] .thread-pane {
+  border-right: 1px solid var(--border);
+}
+
+html[data-ui-view="end-user"] .message-foot,
+html[data-ui-view="end-user"] .inline-source {
+  display: none !important;
+}
+
+html[data-ui-view="end-user"] .inspector-section:nth-of-type(2) {
+  display: none !important;
+}
+
+html[data-ui-view="end-user"] .source-summary p {
+  margin-top: 6px;
+}
+
+@media (max-width: 980px) {
+  html[data-ui-view="end-user"] .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html[data-ui-view="end-user"] .thread-pane {
+    border-right: 0;
+  }
+}

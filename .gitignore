@@ -167,6 +167,28 @@ TODO.md
 !/.plans/2026-07-17-cloud-gpu-rag-iteration.md
 !/.plans/2026-07-17-hpc-rag-chatbot-research-pro.md
 !/.plans/2026-08-04-assistant-ui-gateway-chat.md
+!/.plans/2026-08-26-source-grounded-answer-key.md
+!/.plans/2026-10-13-runpod-google-sites-accuracy.md
 /tmp/
 /results/
 /.roo/
+
+!/.plans/2026-10-13-full-corpus-runpod.md
+
+# Operator-run Amarel collection tooling; private returned evidence stays local.
+/scratch/amarel-captures/
+!/project_docs/amarel-slurm-collection.md
+!/.plans/2026-10-27-amarel-slurm-reference.md
+!/.plans/2026-10-27-operator-amarel-collector.md
+
+# Azure deployment: local settings (no secrets, but per-user names) and staged build context
+scripts/deployment/azure/azure.env
+
+# Scratch experiments and generated local presentation/review artifacts
+/scratch/
+.chart-data-*/
+/Claude outputs/
+/output/pdf/rendered/
+/output/playwright/
+/output/presentations/
+/outputs/

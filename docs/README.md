@@ -4,9 +4,22 @@ This directory is primarily for RAG corpus material and a small number of suppor
 canonical project architecture guide lives in
 [`project_docs/ARCHITECTURE.md`](../project_docs/ARCHITECTURE.md), not in this directory.
 
-Do not read, audit, rewrite, or use `docs/servicenow/task*json` files for documentation work. Raw
-ServiceNow exports are handled by the ServiceNow preparation scripts and should not be treated as
-general documentation.
+Never read, search, inspect or use anything under `docs/servicenow/`, in any format. Repository
+searches must exclude that directory explicitly. The current `full-corpus` profile includes
+Google Sites, Slurm Markdown, authoritative/reference/external corpus trees, the existing
+`staging/hpc_all_configured_sources_full` capture, and onboarding. It excludes management
+README/manifests/reports, `_template` scaffolds, symlinks and exact duplicate content. No fresh crawl occurs.
+The `google-sites` profile remains available as a six-file comparison snapshot.
+
+Amarel scheduler snapshots follow the
+[manual collection workflow](../project_docs/amarel-slurm-collection.md). Returned captures stay
+outside the corpus until account identifiers, configuration scope, and missing evidence are
+reviewed. Only the resulting curated reference belongs under `corpus/authoritative/amarel/`.
+The [Slurm limit interpretation reference][limit-interpretation] explains partition/QoS scopes
+using Slurm 23.02.7 semantics and explicitly unverified examples. It belongs to the reference tier;
+it does not establish current Amarel limits.
+
+[limit-interpretation]: corpus/reference/slurm/23.02.7/amarel-resource-limit-interpretation.md
 
 ## Architecture-Relevant Supporting Docs
 
@@ -61,8 +74,9 @@ and add an audit note here instead of deleting or moving it.
   `docs/corpus/staging/hpc_additional_docs_first_pass`
 
 The current loader in `src/rag/data_loader.py` ingests Markdown from `DATA_PATH`, which can be a
-single path or an `os.pathsep`-separated path list. Prepared ServiceNow JSONL, when approved for a
-run, is configured separately with `SERVICE_NOW_DATA_PATH`.
+single path or an `os.pathsep`-separated path list in legacy mode. Explicit versioned profiles
+select their own allowlisted roots and never call the support-record loader. Do not use
+`SERVICE_NOW_DATA_PATH` to access the prohibited directory.
 
 ## Optional Research Pro Sources
 
@@ -85,9 +99,9 @@ content must remain example-only for local operational questions.
 
 - `docs/slurm-23.02.7/upstream`: exact upstream source files, not the ingestion tree.
 - `docs/slurm-23.02.7/rendered`: browseable rendered HTML, not the ingestion tree.
-- `docs/servicenow`: handled separately through `SERVICE_NOW_DATA_PATH`.
-- `docs/`: only use the whole tree if you intentionally want every Markdown file here mixed into
-  one corpus.
+- `docs/servicenow`: prohibited in every format; never access or ingest it.
+- `docs/`: do not mix operational runbooks, corpus management files and source evidence.
+  Use `RAG_CORPUS_PROFILE=full-corpus` for the supported broad snapshot.
 
 ## Future Documentation Placement
 

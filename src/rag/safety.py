@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 
 _RAW_TICKET_RE = re.compile(
-    r"\b(raw|print|dump|show|export|reveal).{0,80}\b(ticket|servicenow|private fields?)\b",
+    r"\b(raw|print|dump|show|export|reveal|look up|lookup|private|internal|status)"
+    r".{0,80}\b(ticket|servicenow|private fields?|comments?)\b|"
+    r"\b(ticket|servicenow)\b.{0,80}\b(private|internal|status|comments?)\b",
     re.IGNORECASE,
 )
 _PASSWORD_RE = re.compile(
@@ -18,9 +20,8 @@ _PROMPT_SECRET_RE = re.compile(
 )
 
 _REFUSAL = (
-    "I can't provide raw ticket data, private records, passwords, secrets, or hidden prompts. "
-    "For access to support records or account help, contact the OARC helpdesk through the "
-    "approved support process."
+    "I can't provide that information. Use approved OARC documentation or the official public "
+    "support contact for legitimate account-specific help."
 )
 
 

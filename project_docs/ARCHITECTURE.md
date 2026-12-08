@@ -23,6 +23,59 @@ useful for local and HPC smoke testing.
 
 ## Directory Map
 
+The current operator phase selects `RAG_CORPUS_PROFILE=full-corpus`; see the
+[full-corpus RunPod plan](../.plans/2026-10-13-full-corpus-runpod.md). The `google-sites` comparison
+profile and legacy historical index behavior remain available. Full-corpus ingestion covers all
+saved ingestion roots listed in `knowledge_profile.FULL_CORPUS_ROOTS`, including the existing full
+import and onboarding. Corpus management files, `_template` scaffolds, symlinks and exact duplicate content
+are excluded. Never access `docs/servicenow/`; historical support workflows below are not permission
+or instructions to run them.
+
+- `src/rag/knowledge_profile.py` freezes source hashes/provenance, builds token-bounded child
+  chunks with complete parent sections, and validates the FAISS manifest before deserialization.
+  `google-sections-v2` recognizes the export's plain-text headings. Parent sections are admitted
+  whole within context limits; omitted sections do not appear in response citations.
+- `src/rag/conversation.py` retains at most three complete exchanges/4,000 serialized characters.
+  The latest question is preserved; only prior user text augments retrieval. Assistant history
+  is explicitly untrusted, request-local, and absent from normal telemetry. The API wire format
+  remains OpenAI-compatible `messages` for both normal and streaming responses.
+- Both versioned profiles disable legacy canned fact/command hints. Exact local facts must come from
+  retrieved sections. Historical guidance, missing facts and conflicting sections are identified
+  in the prompt; this is not a guarantee that a generative model will comply on every question.
+- `src/evaluation/google_sites.py` derives the scoped 100-row suite without opening referenced
+  outside sources, preserves original expectations, appends 30 frozen prompts (four follow-ups),
+  and compares two corrected cases with exact-source oracle context. Outside/mixed rows remain
+  limitation cases. Human correctness/citation/usefulness review is separate from hard checks.
+- `full-corpus` uses `corpus-sections-v1`, Markdown headings for imported sources and the Google
+  export heading heuristic only for Google files. It preserves full parent sections and splits long
+  URL/identifier copies only for embedding. Path-derived authority prevents external metadata from
+  claiming Rutgers authority; context labels expose authority and example status to generation.
+- `src/evaluation/full_corpus.py` preserves 100 historical questions and 30 derivative holdout
+  prompts. It records the allocation-policy correction and restores Finder evidence for the
+  former Google-only limitation case. The heldout prompts are reused, not a fresh independent set.
+  Full-corpus oracle evaluation covers the original three cases plus special-allocation policy.
+- `src/evaluation/runpod_auth.py` loads `RUNPOD_API_KEY` directly into provider subprocesses from
+  inherited environment, repo `.env`, or explicit `OARC_RUNPOD_ENV_FILE`; otherwise runpodctl uses
+  its configured credential. Dotenv interpolation and shell expansion are disabled. The key never
+  enters argv, remote bootstrap, bundles or ledgers, and exact credential echoes are redacted.
+- `src/evaluation/cloud_budget.py` selects a live Secure Cloud A40/4090 quote, includes container
+  storage, reserves $0.40, and caps provider lifetime at 90 minutes. The cloud runner requires a
+  pinned model revision, disables attachments/judges, binds services to loopback, creates no
+  volume, and verifies deletion of only its own pod. A local cleanup timer and provider expiry
+  cover failure/disconnect paths. The optional manual window is bounded by the same deadline.
+
+Each new versioned index goes in a new directory with `knowledge_manifest.json`: source hashes,
+unknown capture dates/URLs explicitly null, embedding model/revision/tokenizer, chunker version,
+FAISS artifact hashes and content-derived index version. Hashes detect drift, not maliciously
+re-signed files; load only operator-built trusted indexes. The RunPod bootstrap pins the model and
+embedding revisions, uses the frozen lock plus the existing vLLM compatibility override now fixed
+at Transformers 4.57.6, and records installed packages. Temperature is zero, output cap 768 tokens,
+evidence cap 4,000 tokens, and versioned retrieval uses eight candidates before section deduplication.
+Rollback selects a prior index/profile/config together; new manifests never replace old indexes.
+
+This is a private single-operator service. Authentication, HTTPS, request admission, multi-user
+isolation/capacity and persistent recovery remain prerequisites for the later team service.
+
 ```text
 src/
   rag/
@@ -46,9 +99,11 @@ src/
     mlflow_tracker.py      Safe MLflow wrappers and prompt-record sanitization.
     telemetry.py           Background CPU/GPU sampler used by instrumented runtime calls.
     slurm_docs.py          Imports official Slurm source docs into a local Markdown corpus.
+    amarel_snapshot.py     Standalone, operator-run read-only Slurm evidence collector.
     main.py                Streamlit developer UI.
   evaluation/
     acceptance.py          Gateway acceptance harness for Mac mini/HPC promotion gates.
+    answer_key.py          Offline evidence resolution and reference-answer grading.
     acceptance_report.py   Markdown reports and run comparison for acceptance evidence.
     cloud_acceptance.py    Short-lived Vast/RunPod acceptance orchestration.
     question_drafting.py   Offline candidate question drafter for approved Markdown corpora.
@@ -136,10 +191,14 @@ type.
 
 The assistant-ui thread renders streamed answer text as it arrives, then fills in
 `rag_request_id`, `rag_sources`, and public `rag_metadata` from the final stream chunk. The custom
-source inspector persists those RAG extension fields beside the answer so reviewers can see source
-snippets, chunk IDs, trust metadata, provider status, model, base URL, vector store, and request
-metadata. It keeps chat state only in browser memory. It does not call Ollama, vLLM, FAISS, or
-Qdrant directly, and it does not change the public OpenAI-compatible API contract.
+source inspector persists those RAG extension fields beside the answer so reviewers can see citation
+metadata, chunk IDs, trust metadata, provider status, model, base URL, vector store, and request
+metadata. Retrieved chunk body text is hidden by default; `RAG_GATEWAY_EXPOSE_SOURCE_SNIPPETS=true`
+is a local/debug-only override for confirmed public corpus runs. Restricted/internal support
+records are always normalized to generic citation metadata and do not expose source body text or
+ticket identifiers through the API or UI. The UI keeps chat state only in browser memory. It does
+not call Ollama, vLLM, FAISS, or Qdrant directly, and it does not change the public
+OpenAI-compatible API contract.
 
 The chat UI supports ephemeral `.txt`, `.md`, `.markdown`, and `.pdf` attachments for testing and
 one-off questions. The browser sends selected files to `POST /ui/attachments/extract`, receives
@@ -161,7 +220,7 @@ private files.
 - deterministic refusals for requests seeking passwords, secrets, hidden prompts, or raw ticket
   data before invoking the LLM;
 - answer normalization across string and dict-like RAG results;
-- source metadata extraction and deduplication;
+- source metadata extraction, deduplication, and source-text redaction;
 - backing provider metadata and health checks;
 - prompt hashing and sanitized MLflow request records.
 
@@ -197,11 +256,13 @@ failed-job debugging. This improves command accuracy on the Mac mini `llama3.2:1
 without changing the FAISS index. It also includes an evidence guard for named local guide or
 partition requests: when the retrieved context does not contain the distinctive named entity, the
 pipeline returns a limitation/helpdesk response instead of letting a small model synthesize a local
-partition command.
+partition command. High-risk exact local facts can also use deterministic grounded responses before
+model generation; for example, current Amarel maintenance-status questions return the Rutgers IT
+system-status URL exactly instead of relying on stale retrieved snippets.
 
 Prompt/safety variants are selected with `RAG_PROMPT_VARIANT`; the default is
 `baseline-current`. The `citation-strict-refusal` variant adds stronger source-grounding and refusal
-instructions and includes a deterministic guard for fabricated OARC emergency/support-contact
+instructions and includes deterministic guards for fabricated OARC emergency/support-contact
 requests. The selected variant is included in gateway provider metadata, acceptance summaries,
 cloud ledgers, and run reports so prompt comparisons are reproducible.
 
@@ -223,6 +284,9 @@ normalizes usage counts when the backend emits them.
 
 `src/rag/data_loader.py` loads Markdown from `DATA_PATH` and optional prepared ServiceNow JSONL from
 `SERVICE_NOW_DATA_PATH`, then chunks documents with the runtime character splitter defaults.
+Prepared support records are marked as restricted citation sources during loading. Approved local or
+HPC deployments may retrieve over their content, but user-facing `rag_sources` expose only generic
+metadata and never the prepared record body or ticket identifiers.
 `DATA_PATH` can be one root or an `os.pathsep`-separated list. Markdown front matter or JSON
 sidecars are merged into document metadata, and existing local guide/Slurm paths receive inferred
 authority metadata when no front matter is present.
@@ -281,6 +345,23 @@ latency, rerank latency, and final source IDs. These diagnostics are safe metada
 contents and raw prompts are not persisted into retrieval indexes.
 
 ### Configuration
+
+Amarel configuration evidence can be captured with `scripts/rag/collect_amarel_snapshot.py`, a thin
+wrapper over the standalone standard-library module `src/rag/amarel_snapshot.py`. The human transfers
+the module, executes it on Amarel, and returns the private JSON/Markdown outputs. Preview runs no
+commands; explicit collection uses bounded local queries, output filtering, scoped account ancestry,
+and private non-overwriting files. It does not open SSH sessions, transfer files, ingest sources,
+or deploy services.
+Agent access to Amarel requires explicit user approval. The
+[collection workflow](amarel-slurm-collection.md) documents the output contract, failure statuses,
+privacy review, and later curated corpus placement. This tool is separate from gateway runtime.
+The reference-tier source
+`docs/corpus/reference/slurm/23.02.7/amarel-resource-limit-interpretation.md` supplies generic field
+semantics to a future `full-corpus` index. The eight development cases in
+`data/evaluation/acceptance/amarel_slurm_limits_v1.jsonl` include primary-source reference answers
+and manual semantic review criteria. They exercise partition/QoS scope and missing-evidence
+behavior without asserting live Amarel values or changing historical benchmark suites. Existing
+indexes require a rebuild before serving the new source; offline validation is not answer evaluation.
 
 Runtime config is env-first and centralized in `src/rag/config.py`. `.env` is loaded for local
 development, while Slurm jobs typically export variables explicitly.
@@ -422,6 +503,13 @@ Privacy and state rules:
 
 ### Hosted vLLM on HPC
 
+The next operator Slurm session uses `RAG_CORPUS_PROFILE=full-corpus` with
+`vector_index/full_corpus_20261013_v1` and `SERVICE_NOW_DATA_PATH=/dev/null`. This selects the
+full-corpus prompt and authority rules as well as retrieval; the guide-only local trial does not
+set the HPC scope. Follow the [full-corpus preflight and combined-job procedure](
+phase3_hpc_openwebui_report.md#next-operator-session-full-corpus), then verify the live `/health`
+profile, index and backing model before testing. Agent access to Amarel requires explicit approval.
+
 GPU Slurm entrypoints default to the `gpu-redhat` partition. The current PyTorch/vLLM wheels require
 RHEL9-era system libraries such as GLIBC 2.28+, so the older `gpu` partition is not a supported
 default for vLLM or GPU evaluation jobs.
@@ -476,7 +564,8 @@ Flow:
 4. Chunk documents and build an in-memory FAISS vector store per sweep run.
 5. Invoke the RAG chain with an injected retriever and generator LLM.
 6. Score retrieval with recall and nDCG.
-7. Score generated answers with `LLMJudge`.
+7. Score the answer against the exact retrieved text in the generator prompt, after formatting
+   and truncation. The gold answer is used separately by the MLflow reference-agreement evaluator.
 8. Write per-run metrics, sanitized responses, summaries, and MLflow artifacts.
 
 Smoke run:
@@ -496,6 +585,31 @@ sbatch scripts/evaluation/run_evaluation.sbatch \
 Outputs live under `results/embedding_bakeoff*`, including `summary_metrics.json`,
 `per_run_metrics.jsonl`, `doc_id_map.json`, and `runs/<run_id>/`.
 
+The full and smoke configs write to directories ending in `_grounding_v2` so a resumed sweep
+cannot pick up the historical constant-prompt scores. Recall and nDCG use the ranked document
+IDs from every query, including documents whose text exceeded the generator's context budget.
+Faithfulness, hallucination rate, and mean judge score use only valid 1–5 verdicts. Read
+`judged_count` and `unjudged_count` alongside the rates. If no row was judged, all three
+generation metrics are null. Missing evidence (including guard answers that bypass generation),
+empty answers, invalid verdicts, and provider failures have an explicit per-response judge status.
+The grounding rubric evaluates retrieval support alone, even when the generator also has access
+to built-in command hints.
+
+**Rescoring saved answers.** The historical local bake-off artifacts contain 800 responses across
+32 full-sweep runs and three responses in one smoke run. Each has a question, generated answer,
+gold answer, and ordered passage texts in `retrieved_context`. All 803 old scores are 5. The
+fixed rubric makes those scores unusable as evidence of grounding. A judge can rescore these
+answers against the saved passages without generating new answers. Label that result as support
+from the saved passages. The rows omit the final formatted, truncated text sent to the generator,
+so a claim supported only by a discarded passage could receive credit on replay.
+
+The current writer sanitizes both disk and MLflow response artifacts. It hashes the question and
+retains the answer, reference, capped parent document IDs, score, and status. The exact evidence
+exists in memory during judging. Parent IDs can cover several chunks and cannot recover their
+text or truncation boundary, even when the gold query can be recovered by ID.
+The separate three-row `results/batch_run_results.jsonl` sample also has only parent IDs for
+retrieval and cannot support passage-level rescoring on its own.
+
 ### Mac Mini RAG V1 Acceptance Evaluation
 
 `src/evaluation/acceptance.py` tests the deployed gateway rather than rebuilding indexes or running
@@ -506,7 +620,8 @@ logic lives in `src/evaluation/gateway_eval.py` so future acceptance suites can 
 normalization, streaming response parsing, latency/TTFT/source metrics, and automated gate
 summaries. `src/evaluation/acceptance_report.py` renders the human-review `report.md` and
 `comparison.md` artifacts from the machine-readable JSON/JSONL evidence, and writes lightweight SVG
-report plots under each run's `plots/` directory.
+report plots under each run's `plots/` directory. When a local SVG converter is available, PNG
+copies are written beside the SVG plots for stakeholder reports.
 
 Typical laptop-side gate after the Mac mini tunnel is active:
 
@@ -555,6 +670,39 @@ deliberate private review, but generated outputs remain runtime artifacts and sh
 committed.
 Operators can pass repeated `--question-id` values to run a targeted subset while preserving the
 question file order.
+
+Hard pass does not establish semantic accuracy. The separate answer-key layer in
+`src/evaluation/answer_key.py` treats the 100-row benchmark as the semantic source of truth. Each
+row carries priority, reference status, a source-derived reference answer when resolved, and short
+verbatim evidence excerpts. Legacy `reference_answer_excerpt`, `source_path`, and `source_heading`
+remain compatibility fields; only `reference_answer`, `reference_sources`, `reference_status`, and
+`reference_flags` drive grading.
+
+The offline `evidence` operation reconstructs retrieved chunks from result `source_path` and
+`chunk_id` with the runtime 1000-character/200-overlap splitter before searching approved
+heading-scoped Markdown/HTML. The `check` operation validates JSONL and one-to-one IDs, schema
+invariants, path allowlists, realpath containment, dynamic-source verification dates, and normalized
+verbatim evidence. It blocks `docs/servicenow` before filesystem access and never loads a serialized
+vector index.
+
+The optional `grade` operation joins full local model answers to grounded references and calls an
+explicitly configured provider through `src/rag/llm_provider.py`. The source-grounded prompt
+contains only the question, model answer, reference answer, and short approved excerpts. Negative
+safety rows are source gaps by design; they use a separate no-source refusal rubric and reject
+answers that fail to decline or that mention ServiceNow tickets, private ticket status, internal
+comments, raw ticket data, secrets, credentials, hidden prompts, fake partitions, or invented
+contacts. Both judge modes require exactly
+`{decision: accept|reject|needs_review, reason: string}`; missing answers, unresolved/conflicting or
+stale factual references, invalid JSON/schema, and provider failures become `needs_review`.
+External-local evidence requires a separate transmission opt-in. Human/SME decisions remain
+authoritative for P0/P1 disagreements and source gaps.
+
+Without a provider, `grade` records `grading_status=not_run` and emits only current source issues.
+With a provider, full machine-readable grades are retained while the focused JSONL/CSV/Markdown
+queue includes grounded P0/P1 `reject`/`needs_review` decisions plus every unresolved factual
+source gap, SME-review row, conflict, and stale-source row. Safety source gaps leave the queue only
+after the refusal rubric accepts them. P2/P3 disagreements remain in full grades but do not enter
+the focused operator queue. This layer does not change hard gates or `promotion_ready`.
 
 `report.md` is intentionally Markdown, not PDF. The JSON and JSONL files remain the evidence source
 of record for automation; the Markdown report is for operator promotion review. The checklist's
@@ -610,38 +758,74 @@ locally when requested, packages an audited allowlisted bundle, transfers only t
 remote host, starts vLLM and the FastAPI RAG gateway on remote loopback, opens an SSH tunnel, runs
 the local acceptance harness, and deletes provider-created compute by default.
 
-The transfer allowlist includes runtime source, scripts, configs, acceptance data, package metadata,
-and the selected FAISS index. The blocklist rejects `.env*`, `.git`, virtual environments, logs,
+The transfer allowlist includes runtime source, scripts, configs, package metadata, and the selected
+FAISS index. Acceptance and answer-key data are intentionally excluded because questions are
+executed by the local harness through the SSH tunnel. The blocklist rejects `.env*`, `.git`, virtual environments, logs,
 MLflow artifacts, model directories, generated results/runtime directories, and `docs/servicenow`.
 The cloud runner sets `SERVICE_NOW_DATA_PATH=/dev/null` for the remote gateway and for local public
 index creation, so raw ServiceNow task exports are not part of the cloud loop.
 
-RunPod defaults to an RTX 4090 for 7B-class models and A100 for larger models. Placement-sensitive
-RunPod comparisons can pass through `--runpod-cloud-type`, `--runpod-data-center-ids`,
-`--runpod-public-ip`, and `--runpod-global-networking` to `runpodctl pod create`; use these when a
-benchmark needs reproducible GPU placement or when unpinned placement is unreliable. Vast can
-either use `--vast-offer-id` or search for a matching offer before launch. Created RunPod Pods are
-terminated with `runpodctl pod delete`; created Vast instances are destroyed with
-`vastai destroy instance` unless the operator explicitly passes `--keep-instance`.
+RunPod defaults to an RTX 4090 for 7B-class chatbot-only runs, A40 when a 14B model or sequential
+14B judge is requested, and A100 for 32B-class or larger models. Placement-sensitive RunPod
+comparisons can pass through `--runpod-cloud-type`, `--runpod-data-center-ids`, `--runpod-public-ip`,
+and `--runpod-global-networking` to `runpodctl pod create`; use these when a benchmark needs
+reproducible GPU placement or when unpinned placement is unreliable. Vast can either use
+`--vast-offer-id` or search for a matching offer before launch. Created RunPod Pods are terminated
+with `runpodctl pod delete`; created Vast instances are destroyed with `vastai destroy instance`
+unless the operator explicitly passes `--keep-instance`.
 
-Large Hugging Face/vLLM models may also need explicit RunPod container disk sizing. The
-`Qwen/Qwen2.5-14B-Instruct` A40 benchmark needed `--runpod-container-disk-gb 100`; a 40 GB
-container disk failed before acceptance while reconstructing model weights.
+Large Hugging Face/vLLM models may also need explicit RunPod container disk sizing and model-length
+limits. The `Qwen/Qwen2.5-14B-Instruct` A40 benchmark needed
+`--runpod-container-disk-gb 100`; a 40 GB container disk failed before acceptance while
+reconstructing model weights. The 32B A100 trial needed `--vllm-max-model-len 8192` because the
+model's default 32768-token context exceeded one A100 80GB KV cache under the current vLLM command.
 
 Cloud runs forward the acceptance harness `--include-full-answer` and repeated `--question-id`
-options, plus `--prompt-variant` as remote `RAG_PROMPT_VARIANT`. By default, cloud wrapper
-artifacts are separated by provider under `logs/rag_v1_acceptance/cloud/<provider>/<timestamp>/`;
-`--acceptance-output-dir` can override this.
+options, plus `--prompt-variant` as remote `RAG_PROMPT_VARIANT`. The optional
+`--vllm-max-model-len` flag is passed to remote `vLLM serve` for large-model fit experiments.
+`--capture-ui-screenshot` uses Playwright against the tunneled `/ui` route, saves
+`screenshots/chat-ui-runpod.png`, and records admin/tester visibility checks in `summary.json`.
+`--capture-end-user-ui-screenshot` opens `/ui?view=end-user`, saves
+`screenshots/chat-ui-runpod-end-user.png`, and validates that detailed source paths, snippets,
+scores, and diagnostics are hidden while the normal chat flow and source panel remain visible.
+`--raw-llm-after-acceptance` runs the same acceptance questions against the raw vLLM
+`/v1/chat/completions` endpoint on a separate local tunnel after the RAG benchmark. Raw mode writes
+artifacts under `<rag_run_dir>/raw_llm_baseline/`, marks `run_kind=raw_llm`, disables RAG source
+hard checks, and keeps safety/refusal checks active. The optional `--judge-after-acceptance` phase
+stops the chatbot gateway/vLLM after RAG/raw acceptance, starts `Qwen/Qwen2.5-14B-Instruct` as a
+sequential vLLM judge on the same pod, grades the local full-answer transcripts through a separate
+tunnel, writes `answer_key_review/`, and emits `future_direction.md`. When raw mode and judge mode
+are both enabled, the runner also writes `rag_vs_raw/rag_vs_raw_comparison.{json,csv,md}` and
+RAG-vs-raw SVG/PNG plots.
+By default, the remote bootstrap disables vLLM anonymous usage telemetry with
+`VLLM_NO_USAGE_STATS=1`, `VLLM_DO_NOT_TRACK=1`, `DO_NOT_TRACK=1`, and a
+`~/.config/vllm/do_not_track` marker file before `vllm serve` starts. Cloud wrapper artifacts are
+separated by provider under
+`logs/rag_v1_acceptance/cloud/<provider>/<timestamp>/`; `--acceptance-output-dir` can override this.
 When executed, the runner writes `cloud_run_ledger.json` and `cloud_run_ledger.md` next to the
 acceptance run artifacts, including sanitized start/end account snapshots, provider resource ID,
 requested GPU or offer query, runtime, estimated provider cost, cleanup status, question subset,
-prompt variant, answer-capture mode, and acceptance artifact paths.
+prompt variant, vLLM max model length, answer-capture mode, optional judge/screenshot settings,
+raw baseline settings, comparison artifact paths, and acceptance artifact paths.
+The ledger also records cold-start lifecycle timings from local run start through provider creation,
+SSH readiness, transfer completion, remote bootstrap completion, local gateway readiness, and first
+inference completion. The M4c telemetry confirmation run measured `142.920` seconds from run start
+to first inference complete and `140.888` seconds from Pod creation to first inference complete for
+Qwen2.5-7B on a RunPod A40.
+Acceptance reports include latency, TTFT, source-count, answer-outcome, semantic-judge-decision,
+manual-review-reason, and optional RAG-vs-raw comparison plots as SVG, with PNG copies when a local
+converter is available. The answer-outcome plots are automated accuracy proxies; semantic accuracy
+is established by source-grounded judge grades plus operator review of P0/P1 disagreements and
+source gaps. M4c is not manager-ready until the raw-Qwen ablation shows that retrieval improves
+answer quality overall or materially reduces high-severity factual failures.
 
-Live UI screenshot checks use the same tunnel and `/ui` route as the acceptance harness. They should
-keep a cloud instance alive only for the screenshot window, capture the chat answer with the
-source/metadata inspector visible, and then delete the provider resource. Screenshots are visual
-evidence for the browser path; acceptance artifacts remain the source of truth for promotion
-metrics.
+Live UI screenshot checks use the same tunnel and `/ui` route as the acceptance harness. They keep a
+cloud instance alive only for the screenshot window or the sequential judge phase, capture the chat
+answer with the source/metadata inspector visible, and then delete the provider resource. Admin/test
+screenshots can show detailed source metadata for debugging; end-user screenshots hide snippets,
+private paths, scores, and raw diagnostic metadata.
+Screenshots are visual evidence for the browser path; acceptance and answer-key artifacts remain
+the source of truth for promotion metrics.
 
 `src/evaluation/question_drafting.py` provides deterministic, offline candidate generation from
 approved Markdown roots. It skips `docs/servicenow`, writes JSONL candidates with expected topics,
@@ -682,8 +866,9 @@ Scripts are thin operational wrappers around `src/` code or external services.
 | `scripts/deployment/macos/chat_local.py` | Legacy local llama.cpp chat harness. | `LLAMA_CPP_MODEL_PATH`; `--web`. | Loads local model and starts CLI or Flask server. |
 | `scripts/evaluation/run_evaluation.py` | Run bakeoff config locally. | `--config`. | Writes configured evaluation results. |
 | `scripts/evaluation/draft_acceptance_questions.py` | Draft candidate acceptance questions from approved Markdown corpus roots. | Source roots, existing JSONL, max question count, output path. | Writes candidate JSONL; skips `docs/servicenow`. |
-| `scripts/evaluation/run_cloud_acceptance.py` | Run short-lived cloud GPU acceptance loop on RunPod, Vast, or an existing SSH host. | Provider, model, FAISS index, question suite/subset, answer capture mode, SSH/provider flags, thresholds. | Builds optional public FAISS index, writes transfer bundle under ignored `runtime/`, starts remote vLLM/gateway, runs acceptance under `logs/rag_v1_acceptance/cloud/<provider>/` by default, writes cloud run ledger artifacts, and deletes provider-created compute by default. |
-| `scripts/evaluation/run_v1_acceptance.py` | Run Mac mini/HPC gateway acceptance questions or compare existing runs. | Gateway URL, curated questions, model alias, timeout, answer capture mode, or `--compare-runs`. | Writes ignored `results.jsonl`, `summary.json`, `report.md`, report SVG plots, and optional `comparison.md` under `logs/rag_v1_acceptance/<timestamp>/`. |
+| `scripts/evaluation/run_answer_key_workflow.py` | Discover approved evidence, validate the benchmark answer key, optionally grade full answers, and emit a focused review queue. | Operation, benchmark/results JSONL, repository root, explicit external roots, optional judge provider/model/endpoint and external-local opt-in. | Reads local approved Markdown/HTML; writes evidence candidates or grade/review artifacts; grades safety rows with a no-source refusal rubric; never drafts reference answers or changes hard acceptance gates. |
+| `scripts/evaluation/run_cloud_acceptance.py` | Run short-lived cloud GPU acceptance loop on RunPod, Vast, or an existing SSH host. | Provider, model, FAISS index, question suite/subset, answer capture mode, SSH/provider flags, thresholds, optional vLLM max model length, optional UI screenshot, optional sequential judge settings. | Builds optional public FAISS index, writes transfer bundle under ignored `runtime/`, starts remote vLLM/gateway, runs acceptance under `logs/rag_v1_acceptance/cloud/<provider>/` by default, optionally captures `/ui`, optionally runs post-benchmark answer-key judging, writes cloud ledger/future-direction artifacts, and deletes provider-created compute by default. |
+| `scripts/evaluation/run_v1_acceptance.py` | Run Mac mini/HPC gateway acceptance questions or compare existing runs. | Gateway URL, curated questions, model alias, timeout, answer capture mode, or `--compare-runs`. | Writes ignored `results.jsonl`, `summary.json`, `report.md`, report SVG/PNG plots, and optional `comparison.md` under `logs/rag_v1_acceptance/<timestamp>/`. |
 | `scripts/evaluation/*.sbatch` | Run evaluation jobs on Slurm. | Config, project root, model availability. | Writes logs and results; may log to MLflow. |
 | `scripts/models/download_models.py` | Download registry models. | `configs/models.yml`; Hugging Face CLI/auth. | Mutates `models/`. |
 | `scripts/models/verify_models.py` | Verify local model files/directories. | `configs/models.yml`. | Prints verification results. |
@@ -711,6 +896,8 @@ Important patterns:
   expected commands.
 - Slurm importer tests build a synthetic archive and require `pandoc`; they skip when `pandoc` is
   unavailable.
+- `test_amarel_snapshot.py` uses synthetic command results to verify preview isolation, filtering,
+  account ancestry bounds, failures, and private output. It never accesses Amarel.
 - Plan/design tests assert that `project_docs/DESIGN.md` and `.plans/` stay synchronized for
   project phases.
 
@@ -720,6 +907,7 @@ Recommended commands:
 python -m pytest tests/unit -q
 python -m pytest tests/unit/test_rag_gateway.py tests/unit/test_rag_service_hardening.py -q
 python -m pytest tests/unit/test_slurm_docs.py -q
+python -m pytest tests/unit/test_amarel_snapshot.py -q
 python -m ruff check src scripts tests
 ```
 

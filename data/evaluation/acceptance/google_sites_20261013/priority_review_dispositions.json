@@ -1,0 +1,192 @@
+{
+  "historical_run": "20260901T073011Z",
+  "total": 23,
+  "in_scope": 18,
+  "limitation_cases": 5,
+  "rows": [
+    {
+      "id": "amarel_home_quota_backups",
+      "priority": "P0",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "slurm_cancel_array_subset",
+      "priority": "P0",
+      "prior_judge_decision": "needs_review",
+      "scope": "outside",
+      "status": "pending_live_and_human_review",
+      "disposition": "limitation_case"
+    },
+    {
+      "id": "slurm_job_time_limit_behavior",
+      "priority": "P0",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "slurm_sbatch_core_directives",
+      "priority": "P0",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_data_transfer",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "outside",
+      "status": "pending_live_and_human_review",
+      "disposition": "limitation_case"
+    },
+    {
+      "id": "amarel_fastx_compute_node_step",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_general_access_partitions",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_globus_personal_connect",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_netid_email_required",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_rsync_option_meanings",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_scp_directory_tarball",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_snapshot_locations",
+      "priority": "P1",
+      "prior_judge_decision": "reject",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "amarel_storage",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "install_software_bashrc_exports",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "owner_resources_general_vs_owned",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "research_data_globus_sensitive_transfer",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "outside",
+      "status": "pending_live_and_human_review",
+      "disposition": "limitation_case"
+    },
+    {
+      "id": "research_data_open_sharing_matches",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "outside",
+      "status": "pending_live_and_human_review",
+      "disposition": "limitation_case"
+    },
+    {
+      "id": "slurm_debug_failed_batch",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "slurm_gpu_container_nv_flag",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "slurm_interactive_srun",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "slurm_requeue_preempted_job",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "support_allocations",
+      "priority": "P1",
+      "prior_judge_decision": "reject",
+      "scope": "google",
+      "status": "pending_live_and_human_review",
+      "disposition": "retest_against_saved_guide"
+    },
+    {
+      "id": "support_onboarding",
+      "priority": "P1",
+      "prior_judge_decision": "needs_review",
+      "scope": "mixed",
+      "status": "pending_live_and_human_review",
+      "disposition": "limitation_case"
+    }
+  ]
+}

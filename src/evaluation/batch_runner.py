@@ -424,23 +424,22 @@ class BatchRunner:
                     "experiment_name": experiment_name,
                 }
             )
+            for embedding_spec, chunk_size, chunk_overlap, top_k in self.iter_runs():
+                per_run_summary.append(
+                    self._run_single(embedding_spec, chunk_size, chunk_overlap, top_k)
+                )
+            # Each completed run has its own checkpoint. Keep previous sweep summaries
+            # intact if a resume encounters an incompatible checkpoint.
             with open(self.per_run_metrics_path, "w") as metrics_stream:
-                for embedding_spec, chunk_size, chunk_overlap, top_k in self.iter_runs():
-                    run_result = self._run_single(
-                        embedding_spec,
-                        chunk_size,
-                        chunk_overlap,
-                        top_k,
-                    )
+                for run_result in per_run_summary:
                     metrics_stream.write(json.dumps(run_result) + "\n")
-                    per_run_summary.append(run_result)
 
             best = sorted(
-                per_run_summary,
+                (row for row in per_run_summary if row["status"] == "completed"),
                 key=lambda x: (
                     x["metrics"]["recall@10"],
                     x["metrics"]["ndcg@10"],
-                    x["metrics"]["faithfulness"],
+                    -1 if x["metrics"]["faithfulness"] is None else x["metrics"]["faithfulness"],
                 ),
                 reverse=True,
             )
@@ -482,9 +481,11 @@ class BatchRunner:
                 if os.path.exists(metrics_fp):
                     with open(metrics_fp, "r") as fh:
                         cached = json.load(fh)
-                    logger.info("Resuming: skipping existing run %s", run_id)
-                    return cached
-        except Exception:
+                    if "judged_count" in cached.get("metrics", {}):
+                        logger.info("Resuming: skipping existing run %s", run_id)
+                        return cached
+                    raise ValueError("Legacy judge metrics found. Select a fresh output_dir.")
+        except (OSError, json.JSONDecodeError):
             pass
         logger.info("Running configuration %s", run_id)
 
@@ -534,31 +535,30 @@ class BatchRunner:
             llm=self._get_generator_llm(),
             retriever=retriever,
             max_context_chars=self._compute_max_context_chars(),
+            include_generator_evidence=True,
         )
 
-        judge = self._get_judge()
-        hallucination_threshold = self.judge_config.get("hallucination_threshold", 2)
+        try:
+            judge = self._get_judge()
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            logger.warning("Judge unavailable for %s (%s)", run_id, type(exc).__name__)
+            judge = None
 
         responses = []
         retrieval_scores: List[Tuple[str, List[str]]] = []
         judge_scores: List[int] = []
-        hallucination_count = 0
 
         for query in self.queries:
             result = rag_chain.invoke(query.text)
             context_docs: List[Document] = result.get("context", [])
             doc_ids = [doc.metadata.get("chunk_id") for doc in context_docs]
-            contexts = [doc.page_content for doc in context_docs]
             answer = result.get("answer", "")
             ground_truth = self.answers.get(query.query_id)
-            judge_score, justification = judge.evaluate(
-                question=query.text,
-                answer=answer,
-                ground_truth=ground_truth.text if ground_truth else "",
+            judge_score, judge_status = self._score_grounding(
+                judge, query, answer, result.get("generator_evidence")
             )
-            judge_scores.append(judge_score)
-            if judge_score <= hallucination_threshold:
-                hallucination_count += 1
+            if judge_score is not None:
+                judge_scores.append(judge_score)
 
             responses.append(
                 {
@@ -567,14 +567,13 @@ class BatchRunner:
                     "answer": answer,
                     "ground_truth": ground_truth.text if ground_truth else "",
                     "retrieved_doc_ids": doc_ids,
-                    "retrieved_context": contexts,
                     "judge_score": judge_score,
-                    "judge_justification": justification,
+                    "judge_status": judge_status,
                 }
             )
             retrieval_scores.append((query.query_id, doc_ids))
 
-        metrics = self._compute_metrics(retrieval_scores, judge_scores, hallucination_count, len(responses))
+        metrics = self._compute_metrics(retrieval_scores, judge_scores)
         artifact_top_k = min(self.retrieval_k, mlflow_tracker.config.MLFLOW.artifact_top_k)
         sanitized_responses = mlflow_tracker.sanitize_records(
             responses,
@@ -625,12 +624,28 @@ class BatchRunner:
         logger.info("Finished run %s", run_id)
         return run_payload
 
+    @staticmethod
+    def _score_grounding(
+        judge: LLMJudge | None, query: QueryExample, answer: str, evidence: str | None,
+    ) -> tuple[int | None, str]:
+        """Return a verdict or a text-free status suitable for sanitized artifacts."""
+        if judge is None:
+            return None, "judge_unavailable"
+        if not evidence or not evidence.strip():
+            return None, "missing_evidence"
+        if not answer or not answer.strip():
+            return None, "missing_answer"
+        try:
+            score, _ = judge.evaluate_grounding(query.text, answer, evidence)
+        except (OSError, ValueError, RuntimeError, ImportError) as exc:
+            logger.warning("Judge failed for %s (%s)", query.query_id, type(exc).__name__)
+            return None, "judge_error"
+        return score, "scored" if score is not None else "invalid_score"
+
     def _compute_metrics(
         self,
         retrieval_scores: List[Tuple[str, List[str]]],
         judge_scores: List[int],
-        hallucination_count: int,
-        total_examples: int,
     ) -> Dict[str, Any]:
         recall_total = 0.0
         ndcg_total = 0.0
@@ -643,16 +658,20 @@ class BatchRunner:
         mean_recall = recall_total / examples if examples else 0.0
         mean_ndcg = ndcg_total / examples if examples else 0.0
 
-        mean_judge = sum(judge_scores) / len(judge_scores) if judge_scores else 0.0
+        judged = len(judge_scores)
         faithfulness_threshold = self.judge_config.get("faithfulness_threshold", 4)
         faithful = sum(1 for score in judge_scores if score >= faithfulness_threshold)
+        hallucination_threshold = self.judge_config.get("hallucination_threshold", 2)
+        hallucinations = sum(1 for score in judge_scores if score <= hallucination_threshold)
 
         return {
             "recall@10": round(mean_recall, 4),
             "ndcg@10": round(mean_ndcg, 4),
-            "faithfulness": round(faithful / total_examples if total_examples else 0.0, 4),
-            "hallucination_rate": round(hallucination_count / total_examples if total_examples else 0.0, 4),
-            "mean_judge_score": round(mean_judge, 4),
+            "judged_count": judged,
+            "unjudged_count": examples - judged,
+            "faithfulness": round(faithful / judged, 4) if judged else None,
+            "hallucination_rate": round(hallucinations / judged, 4) if judged else None,
+            "mean_judge_score": round(sum(judge_scores) / judged, 4) if judged else None,
         }
 
     def _compute_max_context_chars(self) -> int:

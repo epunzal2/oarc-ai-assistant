@@ -132,6 +132,8 @@ def test_gateway_ui_assets_are_served_without_initializing_rag_chain() -> None:
     assert ".inspector" in css_response.text
     assert ".attachment-testbar" in css_response.text
     assert ".attachment-policy" in css_response.text
+    assert "Source text hidden; citation metadata only." in js_response.text
+    assert ".source-redacted" in css_response.text
     assert favicon_response.status_code == 200
     assert "image/svg+xml" in favicon_response.headers["content-type"]
     assert initialized is False
@@ -235,6 +237,8 @@ def test_health_returns_stable_shape_without_initializing_rag_chain() -> None:
     assert response.json()["service"] == "rag-gateway"
     assert response.json()["model"] == RAG_MODEL_ID
     assert response.json()["ui"]["attachments_enabled"] is False
+    assert response.json()["ui"]["diagnostics_enabled"] is False
+    assert response.json()["ui"]["source_details_enabled"] is False
     assert ".pdf" in response.json()["ui"]["attachment_limits"]["allowed_extensions"]
     assert "backend" in response.json()
     assert initialized is False
@@ -280,7 +284,13 @@ def test_chat_completion_extracts_latest_user_message_and_returns_response_shape
 
     assert response.status_code == 200
     payload = response.json()
-    assert chain.prompts == ["How do I submit a batch job?"]
+    assert chain.prompts == [{
+        "question": "How do I submit a batch job?",
+        "history": [
+            {"role": "user", "content": "How do I allocate a GPU?"},
+            {"role": "assistant", "content": "Previous answer."},
+        ],
+    }]
     assert payload["id"].startswith("chatcmpl-")
     assert payload["object"] == "chat.completion"
     assert isinstance(payload["created"], int)
@@ -291,7 +301,8 @@ def test_chat_completion_extracts_latest_user_message_and_returns_response_shape
             "source": "slurm.md",
             "title": "Slurm",
             "chunk_id": "chunk-1",
-            "snippet": "Submit batch jobs with sbatch.",
+            "snippet_redacted": True,
+            "snippet_redaction_reason": "source_text_hidden_by_default",
         }
     ]
     assert payload["choices"] == [
@@ -456,7 +467,8 @@ def test_chat_completion_streams_openai_chunks_and_sources() -> None:
             "url": "https://example.edu/gpu",
             "chunk_id": "chunk-1",
             "score": 0.91,
-            "snippet": "GPU jobs need a GPU partition and GRES request.",
+            "snippet_redacted": True,
+            "snippet_redaction_reason": "source_text_hidden_by_default",
         }
     ]
 
@@ -548,8 +560,88 @@ def test_source_extraction_omits_missing_metadata_and_deduplicates() -> None:
 
     assert response.status_code == 200
     assert response.json()["rag_sources"] == [
-        {"source": "a.md", "chunk_id": "same", "snippet": "Same chunk"},
-        {"snippet": "Only content"},
+        {
+            "source": "a.md",
+            "chunk_id": "same",
+            "snippet_redacted": True,
+            "snippet_redaction_reason": "source_text_hidden_by_default",
+        }
+    ]
+
+
+def test_source_snippets_are_opt_in_for_local_debug(monkeypatch) -> None:
+    monkeypatch.setenv("RAG_GATEWAY_EXPOSE_SOURCE_SNIPPETS", "true")
+    docs = [
+        FakeDoc(
+            "Visible public source excerpt.",
+            {"chunk_id": "chunk-1", "source": "public.md"},
+        )
+    ]
+    chain = FakeRAGChain({"answer": "Answer", "context": docs})
+    client = _client_for(chain)
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": RAG_MODEL_ID,
+            "messages": [{"role": "user", "content": "Hello"}],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["rag_sources"] == [
+        {
+            "source": "public.md",
+            "chunk_id": "chunk-1",
+            "snippet": "Visible public source excerpt.",
+        }
+    ]
+
+
+def test_restricted_support_sources_never_expose_body_or_ticket_metadata(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("RAG_GATEWAY_EXPOSE_SOURCE_SNIPPETS", "true")
+    docs = [
+        FakeDoc(
+            "Private support detail with internal comments and account-specific status.",
+            {
+                "chunk_id": "internal_support_corpus:abc123:1",
+                "source": "docs/servicenow/task_prepared.jsonl",
+                "incident_number": "INC1234567",
+                "opened_at": "2026-01-01",
+                "state": "In Progress",
+                "score": 0.87,
+            },
+        )
+    ]
+    chain = FakeRAGChain({"answer": "Answer", "context": docs})
+    client = _client_for(chain)
+
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": RAG_MODEL_ID,
+            "messages": [{"role": "user", "content": "Hello"}],
+        },
+    )
+
+    assert response.status_code == 200
+    payload_text = json.dumps(response.json()).lower()
+    assert "private support detail" not in payload_text
+    assert "inc1234567" not in payload_text
+    assert "docs/servicenow" not in payload_text
+    assert response.json()["rag_sources"] == [
+        {
+            "title": "Restricted internal support source",
+            "source_group": "restricted",
+            "source_type": "internal_support_record",
+            "restricted_source": True,
+            "snippet_redacted": True,
+            "snippet_redaction_reason": "restricted_source",
+            "chunk_id": "internal_support_corpus:abc123:1",
+            "score": 0.87,
+        }
     ]
 
 

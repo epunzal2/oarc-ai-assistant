@@ -23,6 +23,38 @@ except Exception:  # pragma: no cover - best effort fallback
 
 logger = get_logger(__name__)
 
+# Cache loaded encoders (and offline load failures as None) keyed by
+# (id(tiktoken_module), encoding_name) so offline compute nodes do not retry
+# failing BPE downloads on every request and test monkeypatches stay isolated.
+_TIKTOKEN_ENCODER_CACHE: Dict[tuple[int, str], Any] = {}
+
+
+def _get_tiktoken_encoder(enc_name: str) -> Any:
+    """Return a cached tiktoken encoder or None if unavailable offline."""
+    if tiktoken is None:
+        return None
+    cache_key = (id(tiktoken), enc_name)
+    if cache_key in _TIKTOKEN_ENCODER_CACHE:
+        return _TIKTOKEN_ENCODER_CACHE[cache_key]
+
+    encoder = None
+    try:
+        encoder = tiktoken.get_encoding(enc_name)
+    except Exception:
+        if enc_name != "cl100k_base":
+            fallback_key = (id(tiktoken), "cl100k_base")
+            if fallback_key in _TIKTOKEN_ENCODER_CACHE:
+                encoder = _TIKTOKEN_ENCODER_CACHE[fallback_key]
+            else:
+                try:
+                    encoder = tiktoken.get_encoding("cl100k_base")
+                except Exception:
+                    encoder = None
+                _TIKTOKEN_ENCODER_CACHE[fallback_key] = encoder
+
+    _TIKTOKEN_ENCODER_CACHE[cache_key] = encoder
+    return encoder
+
 
 @dataclass
 class LLMUsage:
@@ -49,12 +81,8 @@ def tokenize_len(text: str, *, encoding: Optional[str] = None) -> int:
     if not text:
         return 0
 
-    if tiktoken is not None:
-        enc_name = encoding or "cl100k_base"
-        try:
-            encoder = tiktoken.get_encoding(enc_name)
-        except Exception:  # pragma: no cover - unknown encoding
-            encoder = tiktoken.get_encoding("cl100k_base")
+    encoder = _get_tiktoken_encoder(encoding or "cl100k_base")
+    if encoder is not None:
         try:
             return len(encoder.encode(text))
         except Exception:  # pragma: no cover - fallback below
@@ -329,6 +357,10 @@ class OpenAICompatibleHTTPProvider(LLMProvider):
         request_kwargs: Optional[Dict[str, Any]] = None,
         **generation_kwargs,
     ):
+        # Config-only keys (e.g. health_url from HTTPProviderSettings) must never be sent as
+        # request parameters; strict APIs such as Azure reject unknown arguments.
+        for config_only_key in ("health_url", "health_port"):
+            generation_kwargs.pop(config_only_key, None)
         super().__init__(
             max_context_tokens=max_context_tokens,
             max_output_tokens=max_output_tokens or generation_kwargs.get("max_tokens"),
@@ -566,6 +598,77 @@ class SGLangProvider(OpenAICompatibleHTTPProvider):
         )
 
 
+class AzureFoundryProvider(OpenAICompatibleHTTPProvider):
+    """Microsoft Foundry / Azure OpenAI v1 chat completions.
+
+    Reasoning models such as GPT-5.6 Terra and Luna reject sampling parameters
+    (``temperature``, ``top_p``) and ``max_tokens``. This provider sends
+    ``max_completion_tokens`` plus an optional ``reasoning_effort`` and authenticates
+    with the ``api-key`` header. ``model`` is the Foundry *deployment* name.
+    """
+
+    UNSUPPORTED_PARAMS = ("temperature", "top_p", "top_k", "presence_penalty", "frequency_penalty")
+
+    def __init__(
+        self,
+        *,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+        tokenizer: Optional[str] = None,
+        max_context_tokens: Optional[int] = None,
+        max_output_tokens: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
+        **generation_kwargs,
+    ):
+        base_url = base_url or os.environ.get("FOUNDRY_BASE_URL")
+        if not base_url:
+            raise ValueError(
+                "FOUNDRY_BASE_URL is required, e.g. https://<resource>.openai.azure.com/openai"
+            )
+        model = model or os.environ.get("FOUNDRY_MODEL", "gpt-5.6-luna")
+        api_key = api_key or os.environ.get("FOUNDRY_API_KEY")
+        if max_context_tokens is None:
+            try:
+                max_context_tokens = int(os.environ.get("FOUNDRY_MAX_CONTEXT", "32768"))
+            except ValueError:
+                max_context_tokens = 32768
+        self.reasoning_effort = reasoning_effort or os.environ.get("FOUNDRY_REASONING_EFFORT") or None
+        # "api-key" (resource key) or "bearer" (a short-lived Entra token used as FOUNDRY_API_KEY).
+        self.auth_mode = (os.environ.get("FOUNDRY_AUTH_MODE") or "api-key").strip().lower()
+        super().__init__(
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            system_prompt=system_prompt or os.environ.get("FOUNDRY_SYSTEM_PROMPT"),
+            tokenizer=tokenizer or os.environ.get("FOUNDRY_TOKENIZER"),
+            max_context_tokens=max_context_tokens,
+            max_output_tokens=max_output_tokens,
+            **generation_kwargs,
+        )
+
+    def _headers(self) -> Dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        headers.update(self.default_headers)
+        if self.api_key:
+            if self.auth_mode == "bearer":
+                headers["Authorization"] = f"Bearer {self.api_key}"
+            else:
+                headers["api-key"] = self.api_key
+        return headers
+
+    def _payload(self, prompt: str, *, stream: bool) -> Dict[str, Any]:
+        payload = super()._payload(prompt, stream=stream)
+        if "max_tokens" in payload:
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
+        for name in self.UNSUPPORTED_PARAMS:
+            payload.pop(name, None)
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        return payload
+
+
 def get_llm_provider(provider_name: str = "llama_cpp", **kwargs) -> LLMProvider:
     """
     Factory function to get an LLM provider.
@@ -579,6 +682,8 @@ def get_llm_provider(provider_name: str = "llama_cpp", **kwargs) -> LLMProvider:
         return VLLMProvider(**kwargs)
     if provider_name in {"sglang", "sglang_api"}:
         return SGLangProvider(**kwargs)
+    if provider_name in {"azure_foundry", "foundry"}:
+        return AzureFoundryProvider(**kwargs)
     raise ValueError(f"Unknown LLM provider: {provider_name}")
 
 

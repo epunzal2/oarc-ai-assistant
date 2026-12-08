@@ -282,11 +282,27 @@ SGLANG_SETTINGS = _load_http_provider(
     },
 )
 
+FOUNDRY_SETTINGS = _load_http_provider(
+    "FOUNDRY",
+    defaults={
+        "base_url": "",
+        "model": "gpt-5.6-luna",
+        "timeout": 120.0,
+        "max_retries": 3,
+        "backoff_factor": 2.0,
+        "max_context_tokens": 32768,
+        "max_output_tokens": 2048,
+        "generation_kwargs": {},
+    },
+)
+
 HTTP_PROVIDER_CONFIGS: Dict[str, HTTPProviderSettings] = {
     "vllm": VLLM_SETTINGS,
     "vllm_api": VLLM_SETTINGS,
     "sglang": SGLANG_SETTINGS,
     "sglang_api": SGLANG_SETTINGS,
+    "azure_foundry": FOUNDRY_SETTINGS,
+    "foundry": FOUNDRY_SETTINGS,
 }
 
 
@@ -346,7 +362,7 @@ class MLflowSettings:
         default_factory=lambda: os.environ.get("MLFLOW_EXPERIMENT_NAME", "rag-evals")
     )
     runtime_sampling_probability: float = field(
-        default_factory=lambda: _env_float("MLFLOW_RUNTIME_SAMPLE_P", 0.1) or 0.1
+        default_factory=lambda: _env_float("MLFLOW_RUNTIME_SAMPLE_P", 0.1)
     )
     artifact_top_k: int = field(
         default_factory=lambda: _env_int("MLFLOW_ARTIFACT_TOP_K", 5) or 5

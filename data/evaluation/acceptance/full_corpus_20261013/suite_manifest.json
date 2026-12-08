@@ -1,0 +1,15 @@
+{
+  "profile": "full-corpus",
+  "historical_count": 100,
+  "derivative_unseen_count": 30,
+  "input_sha256": {
+    "data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl": "08b94a0622431ee47c0ba4c188aa8a8951285d16a4a7f4f6e585ba25c1a3c589",
+    "data/evaluation/acceptance/google_sites_unseen_v1.jsonl": "77ff0f8e4057903e2dc28211a0467672bed1482a1bfee4bd941646d941327eb6"
+  },
+  "questions_sha256": "31dfbe9ba5e520213c883aef5100a90810ca3474dff9a8a781825ec1fe33c8ac",
+  "semantic_acceptance": "pending_live_and_human_review",
+  "production_ready": false,
+  "holdout_note": "Prompts reused from the frozen Google track; one scope expectation revised.",
+  "priority_review_count": 23,
+  "review_queue_sha256": "fc08bce38d3e5856d94712ad4c4e2b7f7024b83fe755622f7cb33e5001ffdf38"
+}

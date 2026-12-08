@@ -87,6 +87,9 @@ short-lived testing and only after an auth/proxy decision is made.
 - [x] Add targeted `--question-id`, cloud `--include-full-answer`, provider-specific cloud output
   roots, automatic report plots, and `cloud_run_ledger.{json,md}` artifacts for provider
   cost/resource tracking.
+- [x] Remove `data/evaluation/acceptance` from the cloud transfer bundle; the local harness sends
+  questions through the tunnel and the source-grounded answer key must remain local. Semantic
+  reference grading is tracked in `.plans/2026-08-26-source-grounded-answer-key.md`.
 
 Progression gate: provider CLI auth works, SSH access is ready, and the public corpus/index decision
 is documented in the run notes.
@@ -152,6 +155,21 @@ target.
 
 ## Milestone 4: Benchmark Iteration
 
+- [x] M4a: correct the high-priority wrong/stale benchmark rows and prompt hints:
+  `/home` quota/backups, `/scratch` 90-day/no-backup behavior, selected Slurm array cancellation,
+  current Amarel SSH hostnames, external collaborator Guest NetID sponsorship, serial-job
+  directives, job-time-limit policy, current large-transfer rows, and Amarel status-page guidance.
+- [x] M4b: rerun the corrected high-priority subset on RunPod for 7B, 14B, and 32B-class model
+  configurations. 32B required `--vllm-max-model-len 8192` on one A100 80GB.
+- [ ] M4c: rerun the full corrected 100-question suite, compare RAG against raw Qwen on the same
+  100 questions, and write the stakeholder report plus project direction memo. Raw-vs-RAG evidence
+  is complete and shows RAG beating raw Qwen, but the M5 decision remains deferred pending three
+  RAG judge rejects and 23 P0/P1 semantic-review rows. Detailed execution is tracked in
+  `.plans/2026-09-01-m4c-raw-llm-vs-rag-comparison.md`.
+- [x] Add RunPod `--capture-ui-screenshot` and `--judge-after-acceptance` orchestration so one
+  pod can capture user-facing `/ui` evidence, then sequentially switch to a 14B answer-key judge.
+- [x] Run the 100-question benchmark with live UI screenshot capture and sequential 14B judge;
+  inspect `grades.jsonl`, `review_queue.*`, `grading_summary.json`, and `future_direction.md`.
 - [x] Add cloud-run `--retrieval-mode` support so vector, keyword, and hybrid runs are recorded in
   plans and ledgers.
 - [x] Compare `RAG_RETRIEVAL_MODE=vector` and `RAG_RETRIEVAL_MODE=hybrid`.
@@ -206,16 +224,17 @@ target.
   `logs/rag_v1_acceptance/cloud/runpod/20260817T200209Z` passed `100/100`.
 - [x] Defer remaining prompt variants unless the 100-row runs leave a quality issue worth
   isolating; `concise-procedure` remains a shorter-answer candidate for later A/B comparison.
-- [ ] Trial `Qwen/Qwen2.5-32B-Instruct` on `NVIDIA A100 80GB PCIe` after the 14B and prompt
-  comparisons. Treat L40S for 32B as a separate quantization/serving experiment unless vLLM memory
-  checks show the current full-precision command fits.
+- [x] Trial `Qwen/Qwen2.5-32B-Instruct` on `NVIDIA A100 80GB PCIe` after the 14B and prompt
+  comparisons. The default 32768-token vLLM context did not fit one A100 80GB KV cache; the
+  controlled targeted run passed with `--vllm-max-model-len 8192`.
 
 Milestone 4 deliverables:
 
 - [x] Frozen benchmark data: 34-question blocking gate plus reviewed 100-question non-attachment
   comparison suite.
 - [x] Baseline report: Qwen2.5-7B on RunPod A40 with full-answer transcripts, ledger, plots,
-  pass/fail summary, and manual-review queue.
+  pass/fail summary, and manual-review queue. The latest 100-row 7B result is a clean automated
+  harness reference, not a validated semantic-accuracy reference.
 - [x] GPU cost/runtime report: Qwen2.5-7B on RunPod 4090 versus the A40 baseline, including cost
   per executed question and default RunPod iteration GPU recommendation.
 - [x] Model-quality report: Qwen2.5-14B versus selected 7B baseline, with manual-review deltas and
@@ -226,16 +245,26 @@ Milestone 4 deliverables:
   citation-strict comparisons. Patched citation-strict has a clean 91-question A40 7B historical
   gate, a clean 100-question A40 7B reference, and a 97/3 100-question A40 14B result. Defer
   `concise-procedure` until a specific answer-length or verbosity issue needs isolation.
-- [ ] 32B trial report: Qwen2.5-32B on A100, including memory/serving outcome, quality deltas, and
+- [x] 32B trial report: Qwen2.5-32B on A100, including memory/serving outcome, quality deltas, and
   whether 32B is worth further optimization.
-- [ ] Milestone 4 recommendation memo: chosen production-candidate config or explicit no-go,
+- [x] Milestone 4 recommendation memo: chosen production-candidate config or explicit no-go,
   including model, GPU class, retrieval mode, prompt variant, context settings, attachment posture,
   expected cost/runtime, remaining manual-review risks, and next RunPod/HPC action.
+- [x] First high-priority manual-review note:
+  `outputs/rag-manual-review-20260817/top10-human-review-notes.md`, with row-level accept/reject
+  decisions for the first 10 advisory rows.
+- [x] Raw-vs-RAG evidence package: corrected 100-question RAG run, raw Qwen baseline run,
+  14B judge grades for both, `rag_vs_raw_comparison.{json,csv,md}`, SVG/PNG comparison plots,
+  admin/tester UI screenshot, end-user UI screenshot, updated stakeholder PDF, and updated
+  direction memo.
+- [x] Initial post-benchmark judge and UI evidence package: `grades.jsonl`, `review_queue.*`,
+  `grading_summary.json`, `future_direction.md`, and `screenshots/chat-ui-runpod.png`.
 
 Progression gate: the RunPod iteration loop produces a production-candidate configuration with
-clean 34-question blocking gates, a clean or explicitly reviewed 100-question benchmark,
-acceptable manual-review answers, recorded UI/attachment evidence, and a clear cost/latency
-tradeoff. HPC equivalence is checked after that; it is not required before the RunPod
+clean 34-question blocking gates, a clean or explicitly reviewed 100-question benchmark, a
+raw-Qwen ablation showing that RAG improves answer quality or materially reduces high-severity
+factual failures, acceptable manual-review answers, recorded UI/attachment evidence, and a clear
+cost/latency tradeoff. HPC equivalence is checked after that; it is not required before the RunPod
 model/GPU/prompt search is finished.
 
 Current status: RunPod parity has passed, including the attachment-enabled synthetic marker UI
@@ -262,29 +291,50 @@ command reference fixed both, and the patched A40 7B strict run
 `logs/rag_v1_acceptance/cloud/runpod/20260810T200127Z` passed the historical suite with `90`
 executed, `1` skipped attachment row, `0` failures, and `42` advisory manual-review IDs.
 
-The active benchmark is now the 100-row non-attachment suite at
-`data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl`. The patched-strict A40 14B run
-`logs/rag_v1_acceptance/cloud/runpod/20260817T165621Z` executed all `100` rows, skipped `0`,
-passed `97`, failed `3`, had `50` advisory manual-review IDs, p95 latency `18023.28` ms, p95 TTFT
-`948.41` ms, runtime `1036.958` seconds, estimated cost `$0.1234737889`, and
-`promotion_ready=false`. The failed rows were `amarel_acl_share_file`,
-`amarel_split_large_box_files`, and `slurm_maintenance_reservation_check`.
+The active benchmark is now the corrected 100-row non-attachment suite at
+`data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl`. M4a fixed the reviewed
+high-priority misses and stale assumptions: `/home` is 100 GB and backed up, `/scratch` has
+90-day/no-backup behavior, selected Slurm array tasks can be canceled by array task expression,
+current SSH hostnames are `amarel.hpc.rutgers.edu`, `amarelc.hpc.rutgers.edu`, and
+`amareln.hpc.rutgers.edu`, owner-resource external collaborators use a Rutgers Guest NetID path
+with PI/administrative sponsorship, serial `sbatch` answers include CPU/core directives, official
+time-limit guidance is no extension after job start, Rutgers Box rows were replaced, and
+maintenance status now uses
+`https://it.rutgers.edu/research-computing/amarel-system-status/`.
 
-Those three rows were triaged as real answer-quality misses against legitimate guide expectations.
-The patch added targeted command-reference hints for ACL inspection/grants, Box split/checksum
-workflows, and Slurm maintenance reservation checks. The selected 7B patched-strict reference run
-`logs/rag_v1_acceptance/cloud/runpod/20260817T200209Z` then executed all `100` rows, skipped `0`,
-passed `100`, failed `0`, had `49` advisory manual-review IDs, p95 latency `10869.69` ms, p95 TTFT
-`768.38` ms, runtime `767.967` seconds, estimated cost `$0.0743032148`, and
-`promotion_ready=true`. The next benchmark evidence steps are, in order: rerun the 100-row 7B
-patched-strict reference on RTX 4090 for cost/runtime parity, review or reduce the `49` advisory
-manual-review rows, then decide whether 14B warrants L40S/A100 tests. Vast setup, Vast comparison,
-and HPC promotion are deferred while RunPod is the active iteration provider.
+M4b targeted comparison runs passed the corrected high-priority subset:
+`logs/rag_v1_acceptance/cloud/runpod/20260824T061123Z` for 7B A40 passed `12/12`,
+`logs/rag_v1_acceptance/cloud/runpod/20260824T062559Z` for 14B A40 passed `12/12`, and
+`logs/rag_v1_acceptance/cloud/runpod/20260824T070527Z` for 32B A100 80GB passed `12/12` with
+`--vllm-max-model-len 8192`. The first 32B attempt at the default 32768-token model length did not
+fit one A100 80GB KV cache, so 32B is recorded as an exploration path rather than the next
+full-suite candidate.
+
+M4c final reference run
+`logs/rag_v1_acceptance/cloud/runpod/20260824T072314Z` executed all `100` rows, skipped `0`,
+passed `100`, failed `0`, had `50` advisory manual-review IDs, p95 latency `10367.07` ms, p95 TTFT
+`539.70` ms, runtime `583.592` seconds, estimated cost `$0.0734380037`, and
+`promotion_ready=true` by automated gates. The run wrote full-answer transcripts, ledgers, SVG/PNG
+plots including answer-outcome and manual-review-reason summaries, and `manual_review.xlsx`.
+RunPod cleanup returned `[]` pods.
+
+Current decision: keep `Qwen/Qwen2.5-7B-Instruct` with vector retrieval and patched
+`citation-strict-refusal` as the RunPod reference configuration. Do not start M5 yet. The
+September 1 raw-vs-RAG run `logs/rag_v1_acceptance/cloud/runpod/20260901T073011Z` completed the
+missing ablation: RAG passed `100/0` hard checks and judged `65` accept, `32` needs-review, `3`
+reject, while raw Qwen passed `70/30` hard checks and judged `17` accept, `45` needs-review, `38`
+reject. RAG accepted all `8/8` safety rows; raw Qwen rejected all `8/8` safety rows. RAG had `2`
+P0/P1 rejects versus raw Qwen's `32`. The run used H100 PCIe fallback after same-day A40/A100
+placement was unavailable, captured both admin/tester and end-user UI screenshots, wrote
+`rag_vs_raw_comparison.{json,csv,md}` plus SVG/PNG plots, and verified RunPod cleanup with zero
+active spend. M4 remains in review because the RAG result still has three direct judge rejects and
+a 23-row P0/P1 review queue. Vast setup, Vast comparison, and HPC promotion remain deferred while
+RunPod is the active iteration provider and the semantic review gaps are open.
 
 Written progress report:
-`project_docs/reports/2026-08-04-cloud-rag-progress-report.md`. Update that report after each
-cloud run with the run directory, ledger, cost, runtime, screenshot path when applicable, and
-pass/fail result.
+`project_docs/reports/2026-08-04-cloud-rag-progress-report.md`. Current stakeholder report:
+`project_docs/reports/2026-08-07-m4-stakeholder-evaluation-report.md`. Current direction memo:
+`project_docs/reports/2026-08-24-m4-project-direction-recommendation.md`.
 
 ## Milestone 5: HPC Promotion
 
@@ -409,7 +459,10 @@ failure notes in `report.md` or a companion run note. The cloud runner also writ
 resource ID, requested GPU or offer query, runtime, estimated cost, cleanup status, answer-capture
 mode, question subset, and artifact paths. Cloud wrapper runs default to provider-specific roots
 such as `logs/rag_v1_acceptance/cloud/runpod/<timestamp>/`; each report includes generated SVG
-plots under its `plots/` directory.
+plots under its `plots/` directory. RunPod vLLM bootstrap disables anonymous vLLM usage telemetry
+with opt-out environment variables and `~/.config/vllm/do_not_track`. Cloud ledgers now record
+cold-start timing events, including Pod creation, SSH readiness, remote bootstrap completion, local
+gateway readiness, and first inference completion.
 
 Cloud acceptance results guide iteration; they do not replace final HPC validation. The HPC cluster
 remains the deployment target because production behavior depends on Slurm, cluster filesystem
@@ -439,6 +492,8 @@ Findings and controls:
   private SSH tunnel access. Public ports require a separate auth/proxy change.
 - High: raw ServiceNow exports and private ticket data must not be copied to cloud providers.
   Prepared public/non-sensitive corpus material only.
+- High: acceptance questions and answer-key evidence remain local. The transfer manifest excludes
+  `data/evaluation/acceptance`, and a regression test enforces that boundary.
 - Medium: generated acceptance artifacts can contain support content. Keep excerpt-only capture by
   default and commit no generated logs.
 - Medium: provider API keys must live in user/provider config or environment variables outside the
@@ -621,6 +676,46 @@ by this plan.
   `currentSpendPerHr=0`. Decision: use this run as the current 100-row 7B A40 reference, run the
   same 100-row 7B patched-strict configuration on RTX 4090 next, and keep 14B GPU expansion
   secondary unless a larger-model quality question remains after manual-review sampling.
+- 2026-08-21: Entered the first high-priority human review pass for 10 advisory rows from
+  `logs/rag_v1_acceptance/cloud/runpod/20260817T200209Z`. The review accepted
+  `support_owner_purchase_contact` and `amarel_vpn_required_off_campus`, rejected or marked
+  incomplete six operational answers, marked `amarel_split_large_box_files` stale because Rutgers no
+  longer uses Box, and left `slurm_maintenance_reservation_check` needing verification against the
+  Amarel system-status page. Decision: treat the 7B A40 100-row run as a clean automated harness
+  baseline only; do not use it as semantic accuracy evidence until reviewed rows are fixed,
+  replaced, or explicitly accepted. Next larger-model work should use these corrected high-priority
+  rows as the targeted comparison subset before spending on broad 14B/L40S/A100/32B runs.
+- 2026-08-24: Completed M4a-M4c RunPod accuracy batch. M4a corrected the high-priority benchmark
+  rows and prompt hints, removed active Rutgers Box assumptions, and added deterministic current
+  Amarel status-page handling. M4b targeted subset runs passed on 7B A40
+  (`20260824T061123Z`), 14B A40 (`20260824T062559Z`), and 32B A100 80GB with
+  `--vllm-max-model-len 8192` (`20260824T070527Z`); the first 32B default-context attempt failed
+  vLLM KV-cache fit and was cleaned up. M4c final 7B A40 full corrected reference
+  `logs/rag_v1_acceptance/cloud/runpod/20260824T072314Z` executed `100`, skipped `0`, passed
+  `100`, failed `0`, had `50` advisory manual-review IDs, p95 latency `10367.07` ms, p95 TTFT
+  `539.70` ms, runtime `583.592` seconds, estimated cost `$0.0734380037`, and wrote SVG/PNG plots
+  including answer-outcome and manual-review-reason summaries plus `manual_review.xlsx`. The cloud
+  bootstrap now disables vLLM anonymous usage telemetry. RunPod cleanup returned `[]` pods.
+  Decision: keep 7B A40 vector
+  patched strict as the RunPod reference; do not start M5 until manual-review risk is reduced or
+  explicitly accepted and a second clean confirmation condition is met.
+- 2026-08-24: Added explicit cloud startup timing to `cloud_run_ledger.{json,md}`, disabled vLLM
+  anonymous usage telemetry in the current RunPod bootstrap, generated a prioritized manual-review
+  triage workbook, and ran telemetry-hardened 7B A40 confirmation
+  `logs/rag_v1_acceptance/cloud/runpod/20260824T223926Z`. The confirmation executed `100`, skipped
+  `0`, passed `100`, failed `0`, had `50` advisory manual-review IDs, p95 latency `10270.16` ms,
+  p95 TTFT `513.25` ms, runtime `559.955` seconds, estimated cost `$0.0506357741`, and cleanup
+  returned `[]` pods. Startup timing was `142.920` seconds run-start to first inference complete,
+  `140.888` seconds Pod-created to first inference complete, and `12.751` seconds first-inference
+  request latency. The M5 second-clean-run condition is now met, but M5 remains blocked by
+  unaccepted manual-review rows.
+- 2026-08-27: Added and ran cloud-run orchestration for `--capture-ui-screenshot` and
+  `--judge-after-acceptance`. The run `logs/rag_v1_acceptance/cloud/runpod/20260827T170108Z`
+  captured a validated live `/ui` screenshot, passed the 100-question automated gate, then switched
+  the same A40 pod to a sequential 14B judge. The judge accepted `58`, marked `36` needs-review,
+  rejected `6`, and accepted `7/8` safety rows. Local inspection found the rejected safety answer was
+  a generic refusal, so the rubric was sanitized to judge the answer text only. Decision: do not
+  start M5; rerun safety judging and triage the P0/P1 semantic queue first.
 
 # Provider References
 

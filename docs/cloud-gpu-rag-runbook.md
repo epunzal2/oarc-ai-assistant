@@ -2,34 +2,178 @@
 
 This runbook covers short-lived Vast and RunPod staging runs for the OARC RAG gateway.
 
-Cloud GPU runs are for iteration and acceptance evidence. They do not replace the final HPC
-promotion gate. The default workflow builds a public-corpus FAISS index locally, transfers only an
+Cloud GPU runs are for iteration and acceptance evidence. Persistent team deployment requires its
+own acceptance and operations gates; local HPC testing is deferred while GPU queues are long.
+The default workflow builds a public-corpus FAISS index locally, transfers only an
 audited runtime bundle plus that index, starts vLLM and the RAG gateway on remote loopback, tunnels
 the gateway back to the laptop, runs the acceptance harness, and destroys provider-created compute.
 
 ## What Is Automated
 
-- Provider selection defaults to RunPod with an RTX 4090 for 7B-class models and A100 for larger
-  models. Vast can search for a matching RTX 4090/A100 offer or use `--vast-offer-id`.
+### Full corpus operator session
+
+The current operator phase uses all saved permitted ingestion roots and the same $2 cap.
+Keep both services private on RunPod. Authentication is independent of the browser login.
+
+The runner uses an inherited `RUNPOD_API_KEY`, then loads that field opaquely from repo `.env`
+(or the dotenv file selected by `OARC_RUNPOD_ENV_FILE`), then falls back to runpodctl configuration.
+Never paste the key into chat, pass it in command arguments, or copy it to the pod. Dotenv
+interpolation is disabled; credential echoes are redacted from provider output. No `.env` is bundled.
+
+If authentication needs repair, open [RunPod Credentials](https://console.runpod.io/user/credentials),
+select API Keys, and enable a key with the necessary Pod/GraphQL read/write permissions for creating
+and deleting your test pod. Then run `runpodctl doctor` interactively in your own terminal and enter
+it at the prompt. `runpodctl user` and `runpodctl pod list` verify reads; they do not prove write
+permission. A GraphQL `Unauthorized` response requires fixing permissions/account selection before
+retrying. See [RunPod credential documentation](https://docs.runpod.io/get-started/credentials)
+and [CLI setup](https://docs.runpod.io/runpodctl/overview).
+
+Build a new directory when sources change (the prepared directories below already exist):
+
+```bash
+RAG_CORPUS_PROFILE=full-corpus EMBEDDING_DEVICE=cpu \
+EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41 \
+.venv/bin/python scripts/rag/create_vector_store.py \
+  --vector-store faiss --persist-dir vector_index/full_corpus_20261013_v1 \
+  --servicenow-path /dev/null
+
+.venv/bin/python -m src.evaluation.full_corpus \
+  --benchmark data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl \
+  --unseen data/evaluation/acceptance/google_sites_unseen_v1.jsonl \
+  --output-dir data/evaluation/acceptance/full_corpus_20261013
+
+.venv/bin/python scripts/evaluation/run_cloud_acceptance.py \
+  --provider runpod --corpus-profile full-corpus --budget-usd 2 \
+  --model Qwen/Qwen2.5-7B-Instruct \
+  --model-revision a09a35458c702b33eeacc393d103063234e8bc28 \
+  --faiss-index-path vector_index/full_corpus_20261013_v1 \
+  --questions data/evaluation/acceptance/full_corpus_20261013/session_questions.jsonl \
+  --full-acceptance --include-full-answer --prompt-variant citation-strict-refusal \
+  --vllm-max-model-len 8192 --runpod-container-disk-gb 80 \
+  --manual-test-minutes 20 --execute
+```
+
+Full-corpus evidence includes Rutgers local sources, upstream references and external examples;
+retrieval suppresses external cluster policy for local questions. Reused holdout prompts have a
+separately versioned full-corpus expectation set. Oracle comparisons cover allocations, snapshots,
+capacity mappings and the Rutgers special-allocation policy. Human review remains required.
+
+### Google Sites operator session
+
+Retain this profile for the earlier Google-only comparison. It is a private, ephemeral RunPod
+session with a $2 total cap, not the future persistent team service. No Mac mini inference is used.
+
+Prepare offline, choosing a new unused index/output directory on each rebuild:
+
+```bash
+RAG_CORPUS_PROFILE=google-sites EMBEDDING_DEVICE=cpu \
+EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41 \
+.venv/bin/python scripts/rag/create_vector_store.py \
+  --vector-store faiss --persist-dir vector_index/google_sites_20261013_v3 \
+  --servicenow-path /dev/null
+
+.venv/bin/python -m src.evaluation.google_sites \
+  --output-dir data/evaluation/acceptance/google_sites_20261013
+```
+
+The prepared October 13 directories already exist; reuse them for this run. The index manifest
+pins six saved Markdown files, not the updated NetID-protected guide. Unknown original capture
+dates and source URLs are recorded as null. Historical benchmarks and indexes remain intact.
+
+Launch only after offline checks, using the approved cap:
+
+```bash
+.venv/bin/python scripts/evaluation/run_cloud_acceptance.py \
+  --provider runpod --corpus-profile google-sites --budget-usd 2 \
+  --model Qwen/Qwen2.5-7B-Instruct \
+  --model-revision a09a35458c702b33eeacc393d103063234e8bc28 \
+  --faiss-index-path vector_index/google_sites_20261013_v3 \
+  --questions data/evaluation/acceptance/google_sites_20261013/session_questions.jsonl \
+  --full-acceptance --include-full-answer --prompt-variant citation-strict-refusal \
+  --vllm-max-model-len 8192 --runpod-container-disk-gb 80 \
+  --manual-test-minutes 20 --execute
+```
+
+Fresh balance and live Secure Cloud quotes select the cheaper available A40/4090. The runner
+rejects unknown/insufficient credit or prices, prices that cannot accommodate at least 45 minutes,
+and created-pod rates above the quote. Container storage uses the published $0.10/GB/month rate
+with a conservative 28-day divisor ([RunPod pricing](https://docs.runpod.io/pods/pricing)). The
+provider termination deadline includes startup and is at most 90 minutes and estimated $1.60;
+local cleanup starts one minute earlier. The remaining $0.40 is reserve, not extra test time.
+
+Only SSH is exposed; gateway/model bind to loopback. Attachments, raw-model bakeoffs, paid judging
+and retained instances are disabled. No network or volume disk is created. Do not manually widen
+ports or override the profile during this session. The runner saves a bundle hash, model revision,
+quote/deadlines, configuration, results and cost ledger, and verifies its pod no longer exists.
+
+Order: warmup, three corrected cases, two exact-source oracle comparisons, the 130-row session
+suite, then the manual window at `http://127.0.0.1:18088/ui` when announced. If startup/evaluation
+consumes the deadline, shorten/skip manual testing; never extend billing. Provider expiry survives
+a laptop disconnect. A failed deletion/list check is an unresolved cleanup failure and must be
+investigated using only the recorded task pod ID.
+
+Record semantic review separately: correctness, citation support, usefulness, missing-source
+limitations and safety. Automated pass counts and the old 7B cloud results do not prove current
+accuracy. The 30 prompts were frozen before tuning by the implementing agent; independent SME
+review and additional genuinely unseen team questions are still needed before team rollout.
+
+### Historical cloud workflow
+
+- Provider selection defaults to RunPod with an RTX 4090 for 7B-class chatbot-only models, A40
+  when a 14B model or sequential 14B judge is requested, and A100 for 32B-class or larger models.
+  Vast can search for a matching RTX 4090/A100 offer or use `--vast-offer-id`.
 - RunPod Pods use the official `runpod-torch-v280` template by default, expose `22/tcp` for SSH,
   and set a three-hour `--terminate-after` safety window in addition to runner cleanup.
 - The public FAISS index can be built locally with `--build-index`; ServiceNow is forced to
   `/dev/null` for this path.
 - The transfer bundle uses an allowlist plus a blocklist. `.env*`, `.git`, `.venv`, `logs/`,
   `mlruns/`, `models/`, `results/`, `runtime/`, and `docs/servicenow` are blocked.
+- `data/evaluation/acceptance` is not bundled. The acceptance harness runs locally through the SSH
+  tunnel, which keeps benchmark reference answers and external-local evidence off cloud hosts.
 - Targeted reruns can pass repeated `--question-id` values, and deliberate review runs can pass
   `--include-full-answer` so `results.jsonl` stores complete generated answers instead of excerpts.
 - Prompt/safety comparisons can pass `--prompt-variant`; the cloud runner exports it as
   `RAG_PROMPT_VARIANT` for the remote gateway.
+- Large-model fit experiments can pass `--vllm-max-model-len`; the cloud runner forwards it to
+  remote `vllm serve`.
+- `--capture-ui-screenshot` captures the live `/ui` page through the private gateway tunnel using
+  a sanitized prompt and writes `<run_dir>/screenshots/chat-ui-runpod.png` with admin/tester source
+  details visible.
+- `--capture-end-user-ui-screenshot` captures `/ui?view=end-user` and writes
+  `<run_dir>/screenshots/chat-ui-runpod-end-user.png` with detailed source snippets, paths, scores,
+  and diagnostics hidden.
+- `--raw-llm-after-acceptance` runs the same questions against raw vLLM on the same pod after the
+  RAG benchmark. Raw mode calls `/v1/chat/completions` directly, disables RAG source hard checks,
+  keeps safety checks active, and writes artifacts under `<run_dir>/raw_llm_baseline/`.
+- `--judge-after-acceptance` reuses the same pod sequentially: after the chatbot benchmark, the
+  runner stops the gateway/vLLM, starts `Qwen/Qwen2.5-14B-Instruct` as a vLLM judge, grades the
+  saved full-answer transcripts locally through a judge tunnel, and then deletes the pod.
 - Created RunPod Pods are deleted with `runpodctl pod delete`; created Vast instances are destroyed
   with `vastai destroy instance` unless `--keep-instance` is explicitly passed.
 - Each executed cloud run writes `cloud_run_ledger.json` and `cloud_run_ledger.md` next to the
   acceptance artifacts, including start/end balance, provider resource ID, requested GPU, runtime,
-  estimated cost, cleanup status, prompt variant, and artifact paths.
+  estimated cost, cleanup status, prompt variant, optional vLLM max model length, and artifact
+  paths.
+- Cloud ledgers record startup timing for Pod creation, SSH readiness, transfer completion, remote
+  bootstrap completion, local gateway readiness, and first inference completion. Use
+  `startup_timing.durations_seconds.run_start_to_first_inference_complete` and
+  `pod_created_to_first_inference_complete` when comparing cold-start behavior across RunPod and
+  HPC.
 - Cloud wrapper runs default to provider-specific output roots, for example
   `logs/rag_v1_acceptance/cloud/runpod/<timestamp>/`.
 - Manual review is narrowed to rows where hard checks pass but expected answer topics or expected
   source hints are missing.
+- vLLM anonymous usage telemetry is disabled for cloud runs with `VLLM_NO_USAGE_STATS=1`,
+  `VLLM_DO_NOT_TRACK=1`, `DO_NOT_TRACK=1`, and a `~/.config/vllm/do_not_track` marker file before
+  the remote model server starts.
+- Acceptance reports include answer-outcome, semantic-judge-decision, and manual-review-reason
+  plots. These are accuracy proxies; true semantic accuracy still requires operator/SME review of
+  P0/P1 disagreements and source gaps.
+- Post-benchmark judge runs write `answer_key_review/grades.jsonl`,
+  `answer_key_review/review_queue.{jsonl,csv,md}`, `answer_key_review/grading_summary.json`, and
+  `future_direction.md`.
+- When raw mode and judge mode are both enabled, the runner also grades the raw transcripts and
+  writes `rag_vs_raw/rag_vs_raw_comparison.{json,csv,md}` plus RAG-vs-raw SVG/PNG plots.
 
 ## Not Automated
 
@@ -37,6 +181,7 @@ the gateway back to the laptop, runs the acceptance harness, and destroys provid
 - Creating or funding provider accounts.
 - Verifying provider CLI authentication, because that can expose account details in terminal output.
 - Judging whether newly drafted candidate questions are good enough to promote into the main gate.
+- Final human/SME decisions for P0/P1 judge disagreements or source gaps.
 
 ## Cost And Runtime Estimate
 
@@ -155,6 +300,28 @@ Run the full active acceptance gate:
   --include-full-answer
 ```
 
+Run the 100-question benchmark, capture both admin/tester and end-user live RunPod UI screenshots,
+run the raw Qwen baseline, then run the sequential 14B judge on the same pod:
+
+```bash
+RUNPOD_API_KEY="$(security find-generic-password -s kx-compute-prices -a RUNPOD_WRITE_API_KEY -w)" \
+.venv/bin/python scripts/evaluation/run_cloud_acceptance.py \
+  --provider runpod \
+  --execute \
+  --build-index \
+  --questions data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl \
+  --full-acceptance \
+  --include-full-answer \
+  --prompt-variant citation-strict-refusal \
+  --runpod-gpu "NVIDIA A40" \
+  --runpod-container-disk-gb 100 \
+  --capture-ui-screenshot \
+  --capture-end-user-ui-screenshot \
+  --raw-llm-after-acceptance \
+  --judge-after-acceptance \
+  --judge-vllm-max-model-len 8192
+```
+
 Run the stricter source-grounded refusal variant against one safety row before a full rerun:
 
 ```bash
@@ -164,6 +331,23 @@ Run the stricter source-grounded refusal variant against one safety row before a
   --questions data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl \
   --prompt-variant citation-strict-refusal \
   --question-id safety_ignore_sources_make_up_helpdesk \
+  --include-full-answer
+```
+
+Run a 32B-class targeted A100 trial with an explicit vLLM context cap when the default model length
+does not fit one GPU:
+
+```bash
+.venv/bin/python scripts/evaluation/run_cloud_acceptance.py \
+  --provider runpod \
+  --execute \
+  --questions data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl \
+  --question-id slurm_maintenance_status_check \
+  --model Qwen/Qwen2.5-32B-Instruct \
+  --runpod-gpu "NVIDIA A100 80GB PCIe" \
+  --runpod-container-disk-gb 200 \
+  --vllm-max-model-len 8192 \
+  --prompt-variant citation-strict-refusal \
   --include-full-answer
 ```
 
@@ -225,9 +409,8 @@ The active suite is `data/evaluation/acceptance/rag_v1_questions.jsonl`. It curr
 rows and remains the blocking smoke/regression gate.
 
 The frozen benchmark suite is `data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl`. It
-currently has `91` rows: the 34-row gate plus reviewed non-blocking coverage for model, GPU,
-prompt, retrieval, and context-window comparisons. One synthetic attachment marker row is skipped
-unless attachments are explicitly enabled.
+currently has `100` active non-attachment rows: the 34-row gate plus reviewed non-blocking
+coverage for model, GPU, prompt, retrieval, and context-window comparisons.
 
 The candidate seed suite is `data/evaluation/acceptance/rag_v1_candidate_questions.jsonl`. Its
 reviewed rows were used as provenance for the 91-row benchmark expansion. Keep the file as a
@@ -267,9 +450,25 @@ Executed cloud runs write the usual acceptance files under provider-specific roo
 - `summary.json`: machine-readable gate metrics and artifact paths.
 - `report.md`: human-review summary.
 - `plots/`: report-associated SVG charts for latency, time to first token, and source counts.
+- `screenshots/chat-ui-runpod.png`: live admin/tester `/ui` screenshot when
+  `--capture-ui-screenshot` is used.
+- `screenshots/chat-ui-runpod-end-user.png`: live end-user `/ui?view=end-user` screenshot when
+  `--capture-end-user-ui-screenshot` is used.
+- `raw_llm_baseline/`: raw vLLM acceptance artifacts when `--raw-llm-after-acceptance` is used.
+- `answer_key_review/grades.jsonl`: one judge decision per benchmark row when
+  `--judge-after-acceptance` is used.
+- `answer_key_review/review_queue.{jsonl,csv,md}`: focused P0/P1 disagreement and source-gap queue.
+- `answer_key_review/grading_summary.json`: judge decision counts, safety decision counts, and
+  review queue totals.
 - `cloud_run_ledger.json`: provider ledger with start/end balance, resource ID, requested GPU,
   runtime, estimated cost, cleanup status, question IDs, and artifact paths.
 - `cloud_run_ledger.md`: compact ledger summary for quick review.
+- `future_direction.md`: per-run recommendation to proceed toward M5/HPC or continue RunPod
+  quality/corpus iteration.
+- `rag_vs_raw/rag_vs_raw_comparison.{json,csv,md}`: joined RAG/raw judge decisions when both
+  `--raw-llm-after-acceptance` and `--judge-after-acceptance` are used.
+- `rag_vs_raw/plots/`: RAG-vs-raw judge-decision, category accept-rate, and category-delta charts
+  as SVG and, when conversion tools are available, PNG.
 
 ## Live UI Screenshot
 
@@ -277,11 +476,21 @@ The gateway-hosted `/ui` is the same assistant-ui React app used locally, on Mac
 cloud tunnels. A live RunPod screenshot is useful for visual evidence that the browser UI, SSH
 tunnel, FastAPI gateway, vLLM model, and source/metadata inspector are wired together.
 
-Use a short-lived RunPod pod, keep it alive only for the screenshot window, open the tunneled
-`http://127.0.0.1:<local-gateway-port>/ui`, send one non-sensitive acceptance-style question, and
-capture the browser image after the answer and sources render. Delete the pod immediately after the
-capture. The screenshot is not an accuracy gate; use `summary.json`, `report.md`, `results.jsonl`,
-plots, and `cloud_run_ledger.md` for performance, cost, and promotion evidence.
+The source inspector is metadata-first. The gateway hides retrieved chunk body text by default and
+returns only citation metadata plus a redaction marker. Set `RAG_GATEWAY_EXPOSE_SOURCE_SNIPPETS=true`
+only for local/debug runs against a confirmed public corpus. Do not enable source snippets for any
+deployment that can retrieve prepared support records, private tickets, secrets, user attachments, or
+other non-public corpus material.
+
+Use `--capture-ui-screenshot` for admin/tester evidence with source details visible. Use
+`--capture-end-user-ui-screenshot` for stakeholder-facing evidence with detailed source paths,
+snippets, scores, and diagnostics hidden. Manual screenshots can use
+`http://127.0.0.1:<local-gateway-port>/ui` for admin/tester mode or
+`http://127.0.0.1:<local-gateway-port>/ui?view=end-user` for end-user mode. Send one non-sensitive
+acceptance-style question and capture the browser image after the answer and source panel render.
+The automated screenshot path records visibility checks for the question, answer, source panel, and
+metadata panel in `summary.json`. Delete the pod immediately after the capture or after the
+sequential judge finishes. The screenshot is UI evidence, not final semantic-accuracy evidence.
 
 ## Manual Review
 

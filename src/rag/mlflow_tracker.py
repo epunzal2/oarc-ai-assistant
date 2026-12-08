@@ -169,6 +169,8 @@ def sanitize_prompt_record(
         sanitized["answer"] = answer
     if "judge_score" in record:
         sanitized["judge_score"] = record["judge_score"]
+    if "judge_status" in record:
+        sanitized["judge_status"] = record["judge_status"]
     if "llm_judge_score" in record:
         sanitized["llm_judge_score"] = record["llm_judge_score"]
     if "latency_ms" in record:

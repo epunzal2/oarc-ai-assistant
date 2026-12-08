@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OARC Chat Assistant</title>
     <link rel="icon" href="/ui-static/favicon.svg" type="image/svg+xml" />
+    <script>
+      try {
+        if (new URLSearchParams(window.location.search).get("view") === "end-user") {
+          document.documentElement.dataset.uiView = "end-user";
+        }
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

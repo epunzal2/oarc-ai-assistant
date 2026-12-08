@@ -17,6 +17,8 @@ const defaultGatewayInfo: GatewayInfo = {
   vectorStore: "vector store",
   attachmentsEnabled: false,
   attachmentPolicy: "",
+  diagnosticsEnabled: false,
+  sourceDetailsEnabled: false,
 };
 
 type SseMessage =
@@ -45,6 +47,12 @@ export async function loadGatewayInfo(): Promise<GatewayInfo> {
   const model = models.data?.[0]?.id || health.model || defaultGatewayInfo.model;
   const providerStatus = providerHealth.status || "unknown";
 
+  const endUserView =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("view") === "end-user";
+  const diagnosticsEnabled = Boolean(ui.diagnostics_enabled) && !endUserView;
+  const sourceDetailsEnabled = Boolean(ui.source_details_enabled) && !endUserView;
+
   return {
     status: providerStatus === "ok" ? "ok" : "warn",
     model,
@@ -55,6 +63,8 @@ export async function loadGatewayInfo(): Promise<GatewayInfo> {
     vectorStore: backend.vector_store_type || "vector store",
     attachmentsEnabled: Boolean(ui.attachments_enabled),
     attachmentPolicy: ui.attachment_policy || "",
+    diagnosticsEnabled,
+    sourceDetailsEnabled,
   };
 }
 

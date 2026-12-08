@@ -123,15 +123,13 @@ def summarize_gateway_results(
     ttfts = _numeric_values(executed, "time_to_first_token_ms")
     last_tokens = _numeric_values(executed, "time_to_last_token_ms")
     source_counts = _numeric_values(executed, "rag_sources_count")
-    positive_source_counts = _numeric_values(
-        [record for record in executed if record.get("requires_sources")],
-        "rag_sources_count",
-    )
+    source_required = [record for record in executed if _requires_sources(record)]
+    positive_source_counts = _numeric_values(source_required, "rag_sources_count")
     failures_by_category = Counter(str(record.get("category")) for record in failed)
     zero_source_positive_ids = [
         str(record.get("id"))
-        for record in executed
-        if record.get("requires_sources") and int(record.get("rag_sources_count") or 0) == 0
+        for record in source_required
+        if int(record.get("rag_sources_count") or 0) == 0
     ]
 
     p95_latency = percentile_nearest_rank(latencies, 95)
@@ -185,7 +183,7 @@ def summarize_gateway_results(
         "zero_source_question_ids": [
             str(record.get("id"))
             for record in executed
-            if int(record.get("rag_sources_count") or 0) == 0
+            if _requires_sources(record) and int(record.get("rag_sources_count") or 0) == 0
         ],
         "zero_source_positive_question_ids": zero_source_positive_ids,
         "manual_review_question_ids": [
@@ -197,6 +195,12 @@ def summarize_gateway_results(
         "automated_gates": automated_gates,
         "promotion_ready": all(gate["passed"] for gate in automated_gates.values()),
     }
+
+
+def _requires_sources(record: dict[str, Any]) -> bool:
+    """Return whether a record should participate in source-count gates."""
+
+    return record.get("requires_sources") is not False
 
 
 def source_summary(source: Any) -> dict[str, Any]:

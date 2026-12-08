@@ -15,6 +15,9 @@ export type RagSource = {
   trust_tier?: string;
   source_type?: string;
   snippet?: string;
+  snippet_redacted?: boolean;
+  snippet_redaction_reason?: string;
+  restricted_source?: boolean;
   [key: string]: unknown;
 };
 
@@ -44,6 +47,8 @@ export type GatewayInfo = {
   vectorStore: string;
   attachmentsEnabled: boolean;
   attachmentPolicy: string;
+  diagnosticsEnabled: boolean;
+  sourceDetailsEnabled: boolean;
 };
 
 export type ChatChunk = {

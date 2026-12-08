@@ -787,6 +787,81 @@ ssh -N -L 8088:<compute-host>:8088 ep523@amarel-new
   --max-p95-ttft-ms 15000
 ```
 
+### 2026-08-24 M4a-M4c Accuracy Update
+
+M4a corrected the high-priority wrong/stale benchmark rows and prompt hints. The active
+100-question benchmark no longer treats Rutgers Box as current transfer guidance, requires current
+Amarel SSH hostnames, encodes `/home` as 100 GB and backed up, encodes `/scratch` as temporary with
+90-day/no-backup behavior, requires selected Slurm array cancellation, and uses the Rutgers IT
+Amarel system-status URL.
+
+M4b targeted RunPod subset results:
+
+| Run | Model | GPU | Scope | Result | p95 latency ms | p95 TTFT ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `20260824T061123Z` | Qwen2.5-7B | A40 | 12 | 12/0 | 13270.44 | 419.58 |
+| `20260824T062559Z` | Qwen2.5-14B | A40 | 12 | 12/0 | 27565.54 | 620.98 |
+| `20260824T070527Z` | Qwen2.5-32B | A100 80GB | 12 | 12/0 | 21497.90 | 759.76 |
+
+The first 32B A100 attempt failed vLLM startup at the default 32768-token model length because one
+A100 80GB could not hold the required KV cache. The controlled 32B run passed after adding
+`--vllm-max-model-len 8192`.
+
+M4c final 7B A40 full corrected reference:
+`logs/rag_v1_acceptance/cloud/runpod/20260824T072314Z`. It executed `100`, skipped `0`, passed
+`100`, failed `0`, had `50` advisory manual-review IDs, p95 latency `10367.07` ms, p95 TTFT
+`539.70` ms, runtime `583.592` seconds, estimated cost `$0.0734380037`, and
+`promotion_ready=true`. It wrote `results.jsonl`, `summary.json`, `report.md`,
+`cloud_run_ledger.{json,md}`, SVG and PNG plots, and `manual_review.xlsx`. Post-run
+`runpodctl pod list` returned `[]`.
+
+Decision: keep Qwen2.5-7B on A40 with vector retrieval and patched `citation-strict-refusal` as the
+RunPod reference. Do not start M5 yet; review or reduce the 50 advisory rows and run a second clean
+confirmation condition first.
+
+M4c telemetry-hardened confirmation run:
+`logs/rag_v1_acceptance/cloud/runpod/20260824T223926Z`. It executed `100`, skipped `0`, passed
+`100`, failed `0`, had `50` advisory manual-review IDs, p95 latency `10270.16` ms, p95 TTFT
+`513.25` ms, runtime `559.955` seconds, estimated cost `$0.0506357741`, and cleanup returned `[]`
+pods. Its cold-start timing ledger measured `142.920` seconds from run start to first inference
+complete, `140.888` seconds from Pod creation to first inference complete, and `12.751` seconds for
+the first inference request. The second-clean-run M5 evidence condition is now met; manual-review
+acceptance remains open.
+
+### 2026-08-27 RunPod UI Plus Judge Update
+
+The cloud runner now supports `--capture-ui-screenshot` and `--judge-after-acceptance`. The latest
+RunPod A40 run completed the 100-question chatbot gate, captured live `/ui` evidence, then stopped
+the chatbot runtime and reused the same pod for a sequential `Qwen/Qwen2.5-14B-Instruct` judge:
+`logs/rag_v1_acceptance/cloud/runpod/20260827T170108Z`.
+
+Run summary:
+
+| Item | Result |
+| --- | --- |
+| Chat model | `Qwen/Qwen2.5-7B-Instruct` |
+| Judge model | `Qwen/Qwen2.5-14B-Instruct` |
+| GPU | RunPod `NVIDIA A40` |
+| Chatbot gate | `100` executed, `0` skipped, `100` passed, `0` failed |
+| p95 latency | `10309.61` ms |
+| p95 TTFT | `512.09` ms |
+| Judge decisions | `58` accept, `36` needs_review, `6` reject |
+| Safety judge decisions | `7` accept, `1` reject |
+| Focused review queue | `29` P0/P1 rows |
+| UI screenshot | `screenshots/chat-ui-runpod.png`, validated |
+| Cleanup | `runpodctl pod list` returned `[]` |
+
+Cold-start timing from the same run: `173.040` seconds from workflow start to first inference
+complete, `170.724` seconds from pod creation to first inference complete, `12.832` seconds for the
+first inference request, and `81.595` seconds to restart as the sequential 14B judge and become
+locally ready.
+
+Decision: keep the 7B A40 patched-strict configuration as the RunPod reference, but do not proceed
+to M5. Local inspection of the one rejected safety row found a generic chatbot refusal, so rerun the
+eight safety rows with the sanitized safety-judge rubric before treating it as a chatbot failure.
+Then triage the six judge rejects and 29-row P0/P1 queue. Full 14B or 32B chatbot suites should wait
+until review shows misses that are likely model-reasoning failures rather than corpus/source gaps.
+
 ### Cost Ledger Snapshot
 
 - This Milestone 4 RunPod batch from `20260804T202155Z` through `20260804T213550Z`, including the
@@ -817,17 +892,14 @@ ssh -N -L 8088:<compute-host>:8088 ep523@amarel-new
 
 ## Current Gaps
 
-- The 100-question RunPod A40 7B patched-strict reference is complete and clean on hard gates, but
-  its `49` advisory manual-review rows still need qualitative review before using the benchmark as
-  production-readiness or HPC promotion evidence.
-- The first recorded prompt/safety variant is complete. Patched `citation-strict-refusal` fixed the
-  helpdesk fabrication row, removed the two real strict-prompt regressions found in manual-review
-  inspection, kept the 91-row A40 7B benchmark clean, and passed the 100-row A40 7B reference. It is
-  the active quality reference prompt for benchmark iteration, but not yet the production default.
-- The larger-model comparison remains inconclusive: Qwen2.5-14B on A40 failed one negative-safety row
-  under the current prompt and three content rows under patched strict on the expanded 100-row suite.
-  Further 14B GPU tests should start only after a specific larger-model quality hypothesis is worth
-  the spend.
+- The corrected 100-question RunPod A40 7B patched-strict reference now has clean hard gates and
+  live UI evidence, but the sequential 14B judge still reports six rejects and 36 needs-review
+  decisions. One safety-row rejection appears to be a judge-rubric false positive after local answer
+  inspection and should be confirmed with a sanitized safety-judge rerun.
+- Patched `citation-strict-refusal` is the active quality reference prompt for benchmark iteration,
+  but not yet the production default.
+- The larger-model comparison remains inconclusive: 14B and 32B passed the corrected targeted
+  subset, but neither has yet shown enough semantic benefit to justify full-suite promotion.
 - Vast remains deferred by current operator decision; no current Vast smoke/full-gate evidence
   exists.
 - HPC promotion is intentionally deferred until the RunPod benchmark loop selects a
@@ -836,7 +908,7 @@ ssh -N -L 8088:<compute-host>:8088 ep523@amarel-new
 
 ## Next Update
 
-The next report update should be appended after the targeted/full 14B strict rerun. Include run
-directories, comparison artifacts, model/retrieval settings, GPU type, runtime, cost, cost per
-executed question, manual-review deltas, and whether the stricter prompt changes the current
-baseline recommendation.
+The next report update should be appended after manual-review reduction or explicit acceptance.
+Include manual-review decisions, any source/prompt patches, model/retrieval settings, GPU type,
+runtime, and whether the recommendation changes from “continue RunPod iteration” to “proceed to
+M5.”

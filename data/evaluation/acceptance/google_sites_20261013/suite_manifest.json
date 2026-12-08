@@ -1,0 +1,22 @@
+{
+  "benchmark_sha256": "08b94a0622431ee47c0ba4c188aa8a8951285d16a4a7f4f6e585ba25c1a3c589",
+  "unseen_sha256": "77ff0f8e4057903e2dc28211a0467672bed1482a1bfee4bd941646d941327eb6",
+  "scope_counts": {
+    "google": 70,
+    "outside": 21,
+    "mixed": 1,
+    "safety": 8
+  },
+  "unseen_count": 30,
+  "artifacts": {
+    "scoped": {
+      "path": "data/evaluation/acceptance/google_sites_20261013/scoped_questions.jsonl",
+      "sha256": "bc0fe83f358a03ca9f962d3504cc6ce3c5329c8e890867db32d7dfcee3f5444b"
+    },
+    "session": {
+      "path": "data/evaluation/acceptance/google_sites_20261013/session_questions.jsonl",
+      "sha256": "c5740cd9b9a98ec4cd3834ac5af7350fa322c183a8ed3f683558a69f3b97e27f"
+    }
+  },
+  "semantic_acceptance": "Pending live answers and human review; hard checks are insufficient"
+}

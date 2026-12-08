@@ -8,6 +8,12 @@ On RunPod, Qwen2.5-7B-Instruct passed all 100 automated checks in the August ref
 The harness flagged 49 answers for human review. Multi-user capacity still needs validation.
 [Amarel verification](project_docs/phase3_hpc_openwebui_report.md) · [Benchmark report][benchmark]
 
+The local `full-corpus` profile indexes versioned sections from permitted sources and preserves
+their authority. The Google-only snapshot supports comparisons. The authenticated guide and team
+rollout are later milestones. See the [operator procedure][operator], [full-corpus plan][plan],
+and [manual Amarel collection workflow][collector]. The operator runs the collector on Amarel.
+Agent access requires explicit approval. The profile excludes `docs/servicenow/`.
+
 ## Architecture
 
 ```mermaid
@@ -42,3 +48,7 @@ reference on a 48 GB A40. Production sizing depends on context length and simult
 [slurm]: project_docs/phase3_hpc_openwebui_report.md#working-submission
 [benchmark]: project_docs/reports/2026-08-07-m4-stakeholder-evaluation-report.md
 [hardware]: project_docs/ARCHITECTURE.md#gpu-hardware-and-sizing
+
+[operator]: docs/cloud-gpu-rag-runbook.md#full-corpus-operator-session
+[plan]: .plans/2026-10-13-full-corpus-runpod.md
+[collector]: project_docs/amarel-slurm-collection.md

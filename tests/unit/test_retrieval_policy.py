@@ -54,6 +54,23 @@ def test_explicit_example_queries_can_keep_external_hpc_docs() -> None:
     assert docs == [external]
 
 
+def test_local_example_request_does_not_authorize_external_cluster_policy() -> None:
+    query = "Give me an example sbatch script for the Amarel GPU partition"
+    external = FakeDoc({"source_group": "external_hpc", "example_only": True})
+    assert not explicitly_allows_external_examples(query)
+    assert prioritize_documents([external], query) == []
+
+
+def test_canonical_local_policy_precedes_imported_support_templates() -> None:
+    template = FakeDoc({"source_group": "local", "retrieval_weight": 1.5,
+                        "source": "docs/corpus/staging/import/template.md"})
+    policy = FakeDoc({"source_group": "local", "retrieval_weight": 1,
+                      "source": "docs/corpus/authoritative/rutgers/allocation.md"})
+    assert prioritize_documents([template, policy], "How do I request an Amarel allocation?") == [
+        policy, template,
+    ]
+
+
 def test_external_collaborator_access_is_not_an_external_example_query() -> None:
     query = "Can an external collaborator use Amarel resources owned by a Rutgers group?"
 

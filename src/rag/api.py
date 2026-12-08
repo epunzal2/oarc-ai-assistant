@@ -93,6 +93,7 @@ def create_app(
     rag_service: Optional[RAGService] = None,
     model_id: str = RAG_MODEL_ID,
     ui_attachments_enabled: Optional[bool] = None,
+    ui_diagnostics_enabled: Optional[bool] = None,
 ) -> FastAPI:
     """Create the FastAPI app with injectable RAG dependencies for tests."""
 
@@ -107,6 +108,11 @@ def create_app(
         ui_attachments_enabled
         if ui_attachments_enabled is not None
         else _env_bool("RAG_UI_ATTACHMENTS_ENABLED", default=False)
+    )
+    app.state.ui_diagnostics_enabled = (
+        ui_diagnostics_enabled
+        if ui_diagnostics_enabled is not None
+        else _env_bool("RAG_UI_DIAGNOSTICS_ENABLED", default=False)
     )
     app.mount(
         "/ui-static",
@@ -195,6 +201,7 @@ def create_app(
     def chat_completions(payload: ChatCompletionRequest) -> Any:
         try:
             question = extract_latest_user_question(payload.messages)
+            history = extract_conversation_history(payload.messages)
         except ValueError as exc:
             return _error_response(
                 str(exc),
@@ -225,11 +232,12 @@ def create_app(
             return _streaming_completion_response(
                 service=_get_rag_service(app),
                 question=question,
+                history=history,
                 model=app.state.model_id,
             )
 
         try:
-            result = _get_rag_service(app).answer(question)
+            result = _get_rag_service(app).answer(question, history=history) if history else _get_rag_service(app).answer(question)
         except Exception:
             logger.exception("RAG gateway completion failed.")
             return _error_response(
@@ -262,6 +270,18 @@ def extract_latest_user_question(messages: Sequence[ChatMessage]) -> str:
     raise ValueError("messages must include a non-empty user message")
 
 
+def extract_conversation_history(messages: Sequence[ChatMessage]) -> list[dict[str, str]]:
+    """Bound complete exchanges preceding the latest user question, ignoring client system roles."""
+    from src.rag.conversation import bounded_history
+
+    latest = next(i for i in range(len(messages) - 1, -1, -1)
+                  if messages[i].role == "user" and _content_to_text(messages[i].content))
+    return bounded_history([
+        {"role": message.role, "content": _content_to_text(message.content)}
+        for message in messages[:latest]
+    ])
+
+
 def ui_capabilities(app: FastAPI) -> dict[str, Any]:
     """Return public browser UI capabilities and privacy-relevant limits."""
 
@@ -281,6 +301,8 @@ def ui_capabilities(app: FastAPI) -> dict[str, Any]:
             "Attachments are sent to this gateway for one request only. Use non-sensitive "
             "files unless this private tunnel deployment is approved for the data."
         ),
+        "diagnostics_enabled": _ui_diagnostics_enabled(app),
+        "source_details_enabled": _ui_diagnostics_enabled(app),
     }
 
 
@@ -420,11 +442,12 @@ def _streaming_completion_response(
     service: RAGService,
     question: str,
     model: str,
+    history: list[dict[str, str]] | None = None,
 ) -> StreamingResponse | JSONResponse:
     """Start an SSE response or return JSON if setup fails before streaming."""
 
     try:
-        stream = service.start_stream(question)
+        stream = service.start_stream(question, history=history) if history else service.start_stream(question)
     except Exception:
         logger.exception("RAG gateway completion failed before streaming started.")
         return _error_response(
@@ -617,6 +640,10 @@ def _get_rag_service(app: FastAPI) -> RAGService:
 
 def _ui_attachments_enabled(app: FastAPI) -> bool:
     return bool(getattr(app.state, "ui_attachments_enabled", False))
+
+
+def _ui_diagnostics_enabled(app: FastAPI) -> bool:
+    return bool(getattr(app.state, "ui_diagnostics_enabled", False))
 
 
 def _env_bool(name: str, *, default: bool = False) -> bool:

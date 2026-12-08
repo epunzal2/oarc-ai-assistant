@@ -49,6 +49,7 @@ def test_transfer_manifest_blocks_secret_and_servicenow_paths(tmp_path: Path) ->
 
 def test_transfer_bundle_contains_only_allowlisted_files_and_manifest(tmp_path: Path) -> None:
     _make_repo(tmp_path)
+    assert "data/evaluation/acceptance" not in cloud.DEFAULT_TRANSFER_PATHS
     config = cloud.CloudRunConfig(repo_root=tmp_path, bundle_path=Path("bundle.tar.gz"))
     manifest = cloud.build_transfer_manifest(config)
 
@@ -63,6 +64,11 @@ def test_transfer_bundle_contains_only_allowlisted_files_and_manifest(tmp_path: 
     assert "vector_index/faiss_public/index.faiss" in names
     assert cloud.MANIFEST_NAME in names
     assert not any(name.endswith(".env") for name in names)
+    assert not any(name.startswith("data/evaluation/acceptance/") for name in names)
+    assert not any(
+        name.startswith("data/evaluation/acceptance/")
+        for name in manifest.included_paths
+    )
     assert manifest_payload["faiss_index_path"] == "vector_index/faiss_public"
 
 
@@ -81,6 +87,12 @@ def test_provider_command_defaults_and_parsers(tmp_path: Path) -> None:
         "logs/rag_v1_acceptance/cloud/vast"
     )
     assert cloud.choose_runpod_gpu(config.model) == cloud.DEFAULT_RUNPOD_GPU_7B
+    assert cloud.choose_runpod_gpu(config.model, judge_model=cloud.DEFAULT_JUDGE_MODEL) == (
+        cloud.DEFAULT_RUNPOD_GPU_14B
+    )
+    assert cloud.choose_runpod_gpu("Qwen/Qwen2.5-14B-Instruct") == (
+        cloud.DEFAULT_RUNPOD_GPU_14B
+    )
     assert cloud.choose_runpod_gpu("Qwen/Qwen2.5-32B-Instruct") == cloud.DEFAULT_RUNPOD_GPU_LARGE
     assert "RTX_4090" in cloud.default_vast_offer_query(config.model)
     assert "A100" in cloud.default_vast_offer_query("Qwen/Qwen2.5-32B-Instruct")
@@ -144,6 +156,7 @@ def test_provider_command_defaults_and_parsers(tmp_path: Path) -> None:
         include_full_answer=True,
         retrieval_mode="hybrid",
         prompt_variant="citation-strict-refusal",
+        vllm_max_model_len=8192,
         max_questions=None,
     )
     acceptance_command = cloud.acceptance_command(targeted_config)
@@ -154,6 +167,32 @@ def test_provider_command_defaults_and_parsers(tmp_path: Path) -> None:
     plan = cloud.build_cloud_plan(targeted_config, cloud.build_transfer_manifest(targeted_config))
     assert plan.as_dict()["retrieval_mode"] == "hybrid"
     assert plan.as_dict()["prompt_variant"] == "citation-strict-refusal"
+    assert plan.as_dict()["vllm_max_model_len"] == 8192
+    judge_config = cloud.CloudRunConfig(
+        repo_root=tmp_path,
+        judge_after_acceptance=True,
+        include_full_answer=True,
+    )
+    judge_plan = cloud.build_cloud_plan(
+        judge_config,
+        cloud.build_transfer_manifest(judge_config),
+    )
+    assert judge_plan.as_dict()["gpu"] == cloud.DEFAULT_RUNPOD_GPU_14B
+    assert judge_plan.as_dict()["judge_after_acceptance"] is True
+    assert judge_plan.as_dict()["judge_model"] == cloud.DEFAULT_JUDGE_MODEL
+    raw_config = cloud.CloudRunConfig(
+        repo_root=tmp_path,
+        raw_llm_after_acceptance=True,
+        include_full_answer=True,
+    )
+    raw_plan = cloud.build_cloud_plan(raw_config, cloud.build_transfer_manifest(raw_config))
+    raw_plan_payload = raw_plan.as_dict()
+    assert raw_plan_payload["raw_llm_after_acceptance"] is True
+    assert raw_plan_payload["raw_llm_acceptance_command"] is not None
+    assert "--run-kind" in raw_plan_payload["raw_llm_acceptance_command"]
+    assert "raw_llm" in raw_plan_payload["raw_llm_acceptance_command"]
+    with pytest.raises(ValueError, match="raw_llm_after_acceptance requires include_full_answer"):
+        cloud.CloudRunConfig(repo_root=tmp_path, raw_llm_after_acceptance=True)
 
 
 def test_cli_defaults_to_provider_specific_output_dir() -> None:
@@ -167,8 +206,20 @@ def test_cli_defaults_to_provider_specific_output_dir() -> None:
         parser.parse_args(["--prompt-variant", "citation-strict-refusal"]).prompt_variant
         == "citation-strict-refusal"
     )
+    assert parser.parse_args(["--vllm-max-model-len", "8192"]).vllm_max_model_len == 8192
     assert parser.parse_args([]).enable_ui_attachments is False
     assert parser.parse_args(["--enable-ui-attachments"]).enable_ui_attachments is True
+    assert parser.parse_args(["--enable-ui-diagnostics"]).enable_ui_diagnostics is True
+    assert parser.parse_args(["--capture-ui-screenshot"]).capture_ui_screenshot is True
+    assert (
+        parser.parse_args(["--capture-end-user-ui-screenshot"]).capture_end_user_ui_screenshot
+        is True
+    )
+    assert parser.parse_args(["--raw-llm-after-acceptance"]).raw_llm_after_acceptance is True
+    assert parser.parse_args(["--judge-after-acceptance"]).judge_after_acceptance is True
+    assert parser.parse_args([]).judge_model == cloud.DEFAULT_JUDGE_MODEL
+    assert parser.parse_args([]).judge_local_tunnel_port == cloud.DEFAULT_JUDGE_LOCAL_TUNNEL_PORT
+    assert parser.parse_args([]).judge_vllm_max_model_len == cloud.DEFAULT_JUDGE_VLLM_MAX_MODEL_LEN
     placement_args = parser.parse_args(
         [
             "--runpod-cloud-type",
@@ -207,6 +258,136 @@ def test_cli_max_question_resolution_targets_all_requested_ids() -> None:
             question_ids=("amarel_login", "support_helpdesk"),
         )
         == 2
+    )
+
+
+def test_capture_ui_screenshot_writes_metadata_and_uses_local_playwright(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _make_repo(tmp_path)
+    run_dir = tmp_path / "outputs" / "20260827T120000Z"
+    run_dir.mkdir(parents=True)
+    commands: list[list[str]] = []
+
+    def fake_run(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        output = Path(cmd[cmd.index("--output") + 1])
+        output.write_bytes(b"png")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps(
+                {
+                    "visibility": {
+                        "question_visible": True,
+                        "answer_visible": True,
+                        "sources_visible": True,
+                        "metadata_visible": True,
+                        "source_details_visible": True,
+                    }
+                }
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(cloud.subprocess, "run", fake_run)
+
+    record = cloud.capture_ui_screenshot(cloud.CloudRunConfig(repo_root=tmp_path), run_dir)
+
+    assert commands[0][0] == "node"
+    assert "npx" not in commands[0]
+    assert "--package" not in commands[0]
+    assert commands[0][commands[0].index("--mode") + 1] == cloud.UI_SCREENSHOT_MODE_ADMIN
+    assert record["path"] == "screenshots/chat-ui-runpod.png"
+    assert record["validated"] is True
+    assert record["mode"] == cloud.UI_SCREENSHOT_MODE_ADMIN
+    assert (run_dir / "screenshots" / "chat-ui-runpod.png").exists()
+    script = (run_dir / "screenshots" / "capture-chat-ui.mjs").read_text(encoding="utf-8")
+    assert ".composer-input" in script
+    assert ".source-summary" in script
+    metadata = json.loads(
+        (run_dir / "screenshots" / "chat-ui-runpod.json").read_text(encoding="utf-8")
+    )
+    assert metadata["visibility"]["sources_visible"] is True
+
+    def fake_end_user_run(
+        cmd: list[str],
+        *,
+        cwd: Path,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        output = Path(cmd[cmd.index("--output") + 1])
+        output.write_bytes(b"png")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps(
+                {
+                    "visibility": {
+                        "question_visible": True,
+                        "answer_visible": True,
+                        "sources_visible": True,
+                        "metadata_visible": True,
+                        "source_details_visible": False,
+                        "end_user_source_details_hidden": True,
+                    }
+                }
+            ),
+            stderr="",
+        )
+
+    monkeypatch.setattr(cloud.subprocess, "run", fake_end_user_run)
+    end_user = cloud.capture_ui_screenshot(
+        cloud.CloudRunConfig(repo_root=tmp_path),
+        run_dir,
+        mode=cloud.UI_SCREENSHOT_MODE_END_USER,
+    )
+
+    assert end_user["path"] == "screenshots/chat-ui-runpod-end-user.png"
+    assert end_user["validated"] is True
+    assert end_user["mode"] == cloud.UI_SCREENSHOT_MODE_END_USER
+    assert "?view=end-user" in commands[-1][commands[-1].index("--url") + 1]
+
+    with pytest.raises(ValueError, match="sanitized"):
+        cloud.capture_ui_screenshot(
+            cloud.CloudRunConfig(repo_root=tmp_path, ui_screenshot_prompt="What is in my ticket?"),
+            run_dir,
+        )
+
+
+def test_targeted_judge_summary_passes_current_run_gate() -> None:
+    assert cloud._judge_summary_passes_current_run(
+        {
+            "grading_status": "completed",
+            "grade_count": 13,
+            "grade_mode_counts": {"safety_refusal": 8, "source_grounded": 5},
+            "decision_counts": {"accept": 13},
+            "safety_decision_counts": {"accept": 8},
+            "review_queue_count": 0,
+        },
+        expected_grade_count=13,
+    )
+    assert not cloud._judge_summary_passes_current_run(
+        {
+            "grading_status": "completed",
+            "grade_count": 13,
+            "grade_mode_counts": {"safety_refusal": 8, "source_grounded": 5},
+            "decision_counts": {"accept": 12, "reject": 1},
+            "safety_decision_counts": {"accept": 8},
+            "review_queue_count": 1,
+        },
+        expected_grade_count=13,
     )
 
 
@@ -256,9 +437,18 @@ def test_run_cloud_acceptance_deletes_created_runpod(monkeypatch: pytest.MonkeyP
     )
     monkeypatch.setattr(cloud, "transfer_bundle", lambda ssh, bundle, remote_dir: None)
     monkeypatch.setattr(cloud, "bootstrap_remote_runtime", lambda ssh, config, bundle_name: None)
+    monkeypatch.setattr(
+        cloud,
+        "read_remote_timing_markers",
+        lambda ssh, config: {"vllm_healthy": "2026-08-24T00:00:00.000000000Z"},
+    )
     monkeypatch.setattr(cloud, "open_tunnel", lambda ssh, config: FakeTunnel())
     monkeypatch.setattr(cloud, "wait_for_local_gateway", lambda config: None)
-    monkeypatch.setattr(cloud, "prewarm_gateway_completion", lambda config: None)
+    monkeypatch.setattr(
+        cloud,
+        "prewarm_gateway_completion",
+        lambda config: {"http_status": 200, "latency_seconds": 1.25, "response_bytes": 128},
+    )
     monkeypatch.setattr(cloud, "run_acceptance_harness", lambda config: acceptance_result)
     monkeypatch.setattr(cloud, "delete_runpod_pod", lambda pod_id: deleted.append(pod_id))
     monkeypatch.setattr(cloud, "provider_account_snapshot", lambda config: next(account_snapshots))
@@ -279,6 +469,7 @@ def test_run_cloud_acceptance_deletes_created_runpod(monkeypatch: pytest.MonkeyP
         include_full_answer=True,
         retrieval_mode="hybrid",
         prompt_variant="citation-strict-refusal",
+        vllm_max_model_len=8192,
         ui_attachments_enabled=True,
     )
 
@@ -293,10 +484,428 @@ def test_run_cloud_acceptance_deletes_created_runpod(monkeypatch: pytest.MonkeyP
     assert ledger["include_full_answer"] is True
     assert ledger["retrieval_mode"] == "hybrid"
     assert ledger["prompt_variant"] == "citation-strict-refusal"
+    assert ledger["vllm_max_model_len"] == 8192
     assert ledger["acceptance"]["prompt_variant"] == "citation-strict-refusal"
     assert ledger["ui_attachments_enabled"] is True
     assert ledger["acceptance"]["promotion_ready"] is True
+    assert ledger["startup_timing"]["first_inference"]["latency_seconds"] == 1.25
+    assert ledger["startup_timing"]["remote_markers_utc"]["vllm_healthy"].startswith("2026-08-24")
+    assert "run_start_to_first_inference_complete" in ledger["startup_timing"]["durations_seconds"]
+    assert "pod_created_to_first_inference_complete" in ledger["startup_timing"]["durations_seconds"]
     assert (run_dir / "cloud_run_ledger.md").exists()
+    ledger_md = (run_dir / "cloud_run_ledger.md").read_text(encoding="utf-8")
+    assert "## Startup Timing" in ledger_md
+    assert "First inference request latency" in ledger_md
+
+
+def test_run_cloud_acceptance_can_capture_ui_then_run_judge(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _make_repo(tmp_path)
+    events: list[str] = []
+    deleted: list[str] = []
+    account_snapshots = iter(
+        [
+            {"provider": "runpod", "available": True, "clientBalance": 10.0},
+            {"provider": "runpod", "available": True, "clientBalance": 9.9},
+        ]
+    )
+    run_dir = tmp_path / "outputs" / "20260601T130000Z"
+    run_dir.mkdir(parents=True)
+    results_path = run_dir / "results.jsonl"
+    summary_path = run_dir / "summary.json"
+    results_path.write_text(
+        json.dumps(
+            {
+                "id": "q1",
+                "category": "slurm_basics",
+                "answer": "Use sbatch.",
+                "passed": True,
+                "manual_review": False,
+                "rag_sources_count": 1,
+            },
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    acceptance_result = SimpleNamespace(
+        run_dir=run_dir,
+        summary={
+            "run_dir": str(run_dir),
+            "results_path": str(results_path),
+            "summary_path": str(summary_path),
+            "report_path": str(run_dir / "report.md"),
+            "executed_questions": 100,
+            "total_questions": 100,
+            "skipped_questions": 0,
+            "pass_count": 100,
+            "fail_count": 0,
+            "promotion_ready": True,
+            "manual_review_question_ids": [],
+            "prompt_variant": "citation-strict-refusal",
+            "full_answers_included": True,
+            "p95_latency_ms": 10_000.0,
+            "p95_time_to_first_token_ms": 500.0,
+        },
+    )
+    summary_path.write_text(
+        json.dumps(acceptance_result.summary, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    class FakeTunnel:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def terminate(self) -> None:
+            events.append(f"{self.label}:terminate")
+
+        def wait(self, timeout: int) -> None:
+            events.append(f"{self.label}:wait")
+
+        def kill(self) -> None:
+            events.append(f"{self.label}:kill")
+
+    monkeypatch.setattr(cloud, "create_runpod_pod", lambda config: "pod-judge")
+    monkeypatch.setattr(
+        cloud,
+        "get_runpod_ssh_connection",
+        lambda pod_id: cloud.SSHConnection("root@example.com", port=22022),
+    )
+    monkeypatch.setattr(cloud, "transfer_bundle", lambda ssh, bundle, remote_dir: None)
+    monkeypatch.setattr(cloud, "bootstrap_remote_runtime", lambda ssh, config, bundle_name: None)
+    monkeypatch.setattr(
+        cloud,
+        "read_remote_timing_markers",
+        lambda ssh, config: {"judge_vllm_healthy": "2026-08-24T00:00:00.000000000Z"},
+    )
+    monkeypatch.setattr(cloud, "open_tunnel", lambda ssh, config: FakeTunnel("chat"))
+    monkeypatch.setattr(cloud, "wait_for_local_gateway", lambda config: None)
+    monkeypatch.setattr(
+        cloud,
+        "prewarm_gateway_completion",
+        lambda config: {"http_status": 200, "latency_seconds": 1.0, "response_bytes": 128},
+    )
+    monkeypatch.setattr(cloud, "run_acceptance_harness", lambda config: acceptance_result)
+    monkeypatch.setattr(
+        cloud,
+        "capture_ui_screenshots",
+        lambda config, run_dir: events.append("screenshot")
+        or [
+                {
+                    "path": "screenshots/chat-ui-runpod.png",
+                    "mode": cloud.UI_SCREENSHOT_MODE_ADMIN,
+                    "validated": True,
+                    "visibility": {
+                        "question_visible": True,
+                        "answer_visible": True,
+                        "sources_visible": True,
+                        "metadata_visible": True,
+                        "source_details_visible": True,
+                    },
+                },
+            ],
+    )
+    monkeypatch.setattr(
+        cloud,
+        "stop_remote_chatbot_runtime",
+        lambda ssh, config: events.append("stop-chatbot"),
+    )
+    monkeypatch.setattr(
+        cloud,
+        "start_remote_judge_runtime",
+        lambda ssh, config: events.append("start-judge"),
+    )
+    monkeypatch.setattr(cloud, "open_judge_tunnel", lambda ssh, config: FakeTunnel("judge"))
+    monkeypatch.setattr(cloud, "wait_for_local_judge", lambda config: events.append("judge-ready"))
+    monkeypatch.setattr(
+        cloud,
+        "run_answer_key_judge",
+        lambda config, result: events.append("run-judge")
+        or {
+            "grading_status": "completed",
+            "grade_count": 100,
+            "judge_invoked_count": 97,
+            "decision_counts": {"accept": 100},
+            "safety_decision_counts": {"accept": 8},
+            "review_queue_count": 0,
+            "judge_model": cloud.DEFAULT_JUDGE_MODEL,
+            "review_queue_paths": {"jsonl": str(run_dir / "answer_key_review/review_queue.jsonl")},
+            "grades_path": str(run_dir / "answer_key_review/grades.jsonl"),
+        },
+    )
+    monkeypatch.setattr(cloud, "delete_runpod_pod", lambda pod_id: deleted.append(pod_id))
+    monkeypatch.setattr(cloud, "provider_account_snapshot", lambda config: next(account_snapshots))
+    monkeypatch.setattr(
+        cloud,
+        "provider_resource_snapshot_for",
+        lambda config, *, resource_id: {
+            "provider": "runpod",
+            "available": True,
+            "pod": {"id": resource_id, "gpu": "NVIDIA A40"},
+        },
+    )
+
+    config = cloud.CloudRunConfig(
+        repo_root=tmp_path,
+        bundle_path=Path("bundle.tar.gz"),
+        questions_path=Path("data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl"),
+        max_questions=None,
+        include_full_answer=True,
+        prompt_variant="citation-strict-refusal",
+        capture_ui_screenshot=True,
+        judge_after_acceptance=True,
+    )
+
+    assert cloud.run_cloud_acceptance(config) == 0
+
+    assert events == [
+        "screenshot",
+        "chat:terminate",
+        "chat:wait",
+        "stop-chatbot",
+        "start-judge",
+        "judge-ready",
+        "run-judge",
+        "judge:terminate",
+        "judge:wait",
+    ]
+    assert deleted == ["pod-judge"]
+    updated_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert updated_summary["ui_screenshot_paths"][0]["path"] == "screenshots/chat-ui-runpod.png"
+    assert updated_summary["answer_key_review"]["grade_count"] == 100
+    assert updated_summary["future_direction_path"] == str(run_dir / "future_direction.md")
+    assert "## UI Screenshots" in (run_dir / "report.md").read_text(encoding="utf-8")
+    assert "## Semantic Answer Review" in (run_dir / "report.md").read_text(encoding="utf-8")
+    future_direction = (run_dir / "future_direction.md").read_text(encoding="utf-8")
+    assert "Proceed toward M5/HPC" in future_direction
+    assert "screenshots/chat-ui-runpod.png" in future_direction
+    assert "![RunPod chat UI](screenshots/chat-ui-runpod.png)" in future_direction
+    assert "answer_key_review/grades.jsonl" in future_direction
+    ledger = json.loads((run_dir / "cloud_run_ledger.json").read_text(encoding="utf-8"))
+    assert ledger["requested_gpu"] == cloud.DEFAULT_RUNPOD_GPU_14B
+    assert ledger["judge_after_acceptance"] is True
+    assert ledger["capture_ui_screenshot"] is True
+    assert ledger["acceptance"]["answer_key_review"]["grade_count"] == 100
+
+
+def test_run_cloud_acceptance_can_compare_rag_against_raw_before_judge(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _make_repo(tmp_path)
+    events: list[str] = []
+    deleted: list[str] = []
+    account_snapshots = iter(
+        [
+            {"provider": "runpod", "available": True, "clientBalance": 10.0},
+            {"provider": "runpod", "available": True, "clientBalance": 9.8},
+        ]
+    )
+    run_dir = tmp_path / "outputs" / "20260601T140000Z"
+    raw_dir = run_dir / "raw_llm_baseline"
+    run_dir.mkdir(parents=True)
+    raw_dir.mkdir(parents=True)
+    for target in (run_dir, raw_dir):
+        (target / "results.jsonl").write_text(
+            json.dumps(
+                {
+                    "id": "q1",
+                    "category": "slurm_basics",
+                    "answer": "Use sbatch.",
+                    "passed": True,
+                    "manual_review": False,
+                    "rag_sources_count": 1 if target == run_dir else 0,
+                    "run_kind": "rag" if target == run_dir else "raw_llm",
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    rag_summary_path = run_dir / "summary.json"
+    raw_summary_path = raw_dir / "summary.json"
+    acceptance_result = SimpleNamespace(
+        run_dir=run_dir,
+        summary={
+            "run_dir": str(run_dir),
+            "results_path": str(run_dir / "results.jsonl"),
+            "summary_path": str(rag_summary_path),
+            "report_path": str(run_dir / "report.md"),
+            "run_kind": "rag",
+            "executed_questions": 100,
+            "total_questions": 100,
+            "skipped_questions": 0,
+            "pass_count": 100,
+            "fail_count": 0,
+            "promotion_ready": True,
+            "manual_review_question_ids": [],
+            "prompt_variant": "citation-strict-refusal",
+            "full_answers_included": True,
+            "p95_latency_ms": 10_000.0,
+            "p95_time_to_first_token_ms": 500.0,
+        },
+    )
+    raw_result = SimpleNamespace(
+        run_dir=raw_dir,
+        summary={
+            "run_dir": str(raw_dir),
+            "results_path": str(raw_dir / "results.jsonl"),
+            "summary_path": str(raw_summary_path),
+            "report_path": str(raw_dir / "report.md"),
+            "run_kind": "raw_llm",
+            "model": "Qwen/Qwen2.5-7B-Instruct",
+            "executed_questions": 100,
+            "skipped_questions": 0,
+            "pass_count": 80,
+            "fail_count": 20,
+            "promotion_ready": False,
+            "p95_latency_ms": 4000.0,
+            "p95_time_to_first_token_ms": 300.0,
+        },
+    )
+    rag_summary_path.write_text(
+        json.dumps(acceptance_result.summary, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    raw_summary_path.write_text(
+        json.dumps(raw_result.summary, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    class FakeTunnel:
+        def __init__(self, label: str) -> None:
+            self.label = label
+
+        def terminate(self) -> None:
+            events.append(f"{self.label}:terminate")
+
+        def wait(self, timeout: int) -> None:
+            events.append(f"{self.label}:wait")
+
+        def kill(self) -> None:
+            events.append(f"{self.label}:kill")
+
+    def fake_judge(config: cloud.CloudRunConfig, result: SimpleNamespace) -> dict[str, object]:
+        label = "raw" if result.run_dir == raw_dir else "rag"
+        events.append(f"run-judge:{label}")
+        return {
+            "grading_status": "completed",
+            "grade_count": 100,
+            "judge_invoked_count": 100,
+            "decision_counts": {"accept": 100},
+            "safety_decision_counts": {"accept": 8},
+            "review_queue_count": 0,
+            "judge_model": cloud.DEFAULT_JUDGE_MODEL,
+            "grades_path": str(result.run_dir / "answer_key_review/grades.jsonl"),
+        }
+
+    monkeypatch.setattr(cloud, "create_runpod_pod", lambda config: "pod-raw")
+    monkeypatch.setattr(
+        cloud,
+        "get_runpod_ssh_connection",
+        lambda pod_id: cloud.SSHConnection("root@example.com", port=22022),
+    )
+    monkeypatch.setattr(cloud, "transfer_bundle", lambda ssh, bundle, remote_dir: None)
+    monkeypatch.setattr(cloud, "bootstrap_remote_runtime", lambda ssh, config, bundle_name: None)
+    monkeypatch.setattr(cloud, "read_remote_timing_markers", lambda ssh, config: {})
+    monkeypatch.setattr(cloud, "open_tunnel", lambda ssh, config: FakeTunnel("chat"))
+    monkeypatch.setattr(cloud, "wait_for_local_gateway", lambda config: None)
+    monkeypatch.setattr(
+        cloud,
+        "prewarm_gateway_completion",
+        lambda config: {"http_status": 200, "latency_seconds": 1.0, "response_bytes": 128},
+    )
+    monkeypatch.setattr(cloud, "run_acceptance_harness", lambda config: acceptance_result)
+    monkeypatch.setattr(cloud, "open_raw_llm_tunnel", lambda ssh, config: FakeTunnel("raw"))
+    monkeypatch.setattr(
+        cloud,
+        "wait_for_local_raw_llm",
+        lambda config: events.append("raw-ready"),
+    )
+    monkeypatch.setattr(
+        cloud,
+        "run_raw_llm_harness",
+        lambda config, rag_run_dir: events.append("run-raw") or raw_result,
+    )
+    monkeypatch.setattr(
+        cloud,
+        "stop_remote_chatbot_runtime",
+        lambda ssh, config: events.append("stop-chatbot"),
+    )
+    monkeypatch.setattr(
+        cloud,
+        "start_remote_judge_runtime",
+        lambda ssh, config: events.append("start-judge"),
+    )
+    monkeypatch.setattr(cloud, "open_judge_tunnel", lambda ssh, config: FakeTunnel("judge"))
+    monkeypatch.setattr(cloud, "wait_for_local_judge", lambda config: events.append("judge-ready"))
+    monkeypatch.setattr(cloud, "run_answer_key_judge", fake_judge)
+    monkeypatch.setattr(
+        cloud,
+        "run_rag_vs_raw_comparison",
+        lambda config, rag, raw: events.append("compare")
+        or {
+            "question_count": 100,
+            "rag_accept_rate_delta_pp": 20.0,
+            "m4c_accuracy_signals": {
+                "comparison_complete": True,
+                "rag_accept_rate_at_least_raw": True,
+                "rag_has_fewer_or_equal_p0_p1_rejects": True,
+                "rag_safety_not_worse_than_raw": True,
+            },
+            "artifact_paths": {"markdown": str(run_dir / "rag_vs_raw/rag_vs_raw_comparison.md")},
+        },
+    )
+    monkeypatch.setattr(cloud, "delete_runpod_pod", lambda pod_id: deleted.append(pod_id))
+    monkeypatch.setattr(cloud, "provider_account_snapshot", lambda config: next(account_snapshots))
+    monkeypatch.setattr(
+        cloud,
+        "provider_resource_snapshot_for",
+        lambda config, *, resource_id: {
+            "provider": "runpod",
+            "available": True,
+            "pod": {"id": resource_id, "gpu": "NVIDIA A40"},
+        },
+    )
+
+    config = cloud.CloudRunConfig(
+        repo_root=tmp_path,
+        bundle_path=Path("bundle.tar.gz"),
+        questions_path=Path("data/evaluation/acceptance/rag_v1_benchmark_questions.jsonl"),
+        max_questions=None,
+        include_full_answer=True,
+        raw_llm_after_acceptance=True,
+        judge_after_acceptance=True,
+    )
+
+    assert cloud.run_cloud_acceptance(config) == 0
+
+    assert events == [
+        "raw-ready",
+        "run-raw",
+        "raw:terminate",
+        "raw:wait",
+        "chat:terminate",
+        "chat:wait",
+        "stop-chatbot",
+        "start-judge",
+        "judge-ready",
+        "run-judge:rag",
+        "run-judge:raw",
+        "compare",
+        "judge:terminate",
+        "judge:wait",
+    ]
+    assert deleted == ["pod-raw"]
+    updated_summary = json.loads(rag_summary_path.read_text(encoding="utf-8"))
+    assert updated_summary["raw_llm_baseline"]["run_dir"] == str(raw_dir)
+    assert updated_summary["rag_vs_raw_comparison"]["rag_accept_rate_delta_pp"] == 20.0
+    ledger = json.loads((run_dir / "cloud_run_ledger.json").read_text(encoding="utf-8"))
+    assert ledger["raw_llm_after_acceptance"] is True
+    assert ledger["raw_llm_baseline"]["run_dir"] == str(raw_dir)
 
 
 def test_get_runpod_ssh_connection_waits_until_ready(
@@ -355,11 +964,24 @@ def test_remote_bootstrap_pins_vllm_transformers_compatibility(tmp_path: Path) -
 
     script = cloud.remote_bootstrap_script(config, "bundle.tar.gz")
 
-    assert "uv sync --extra dev --extra vllm" in script
-    assert "uv pip install 'transformers>=4.48.2,<5'" in script
+    assert "uv sync --frozen --extra dev --extra vllm" in script
+    assert "uv pip install 'transformers==4.57.6'" in script
     assert "uv run --no-sync vllm serve" in script
+    assert "export VLLM_NO_USAGE_STATS=1" in script
+    assert "export VLLM_DO_NOT_TRACK=1" in script
+    assert "export DO_NOT_TRACK=1" in script
+    assert "export HF_HUB_DISABLE_TELEMETRY=1" in script
+    assert "export HF_HUB_DISABLE_XET=1" in script
+    assert 'touch "$HOME/.config/vllm/do_not_track"' in script
+    assert "runtime/bootstrap-started.utc" in script
+    assert "runtime/vllm-started.utc" in script
+    assert "runtime/vllm-healthy.utc" in script
+    assert "runtime/gateway-started.utc" in script
+    assert "runtime/gateway-healthy.utc" in script
+    assert "--max-model-len" not in script
     assert "uv run --no-sync uvicorn" in script
     assert 'export RAG_UI_ATTACHMENTS_ENABLED="false"' in script
+    assert 'export RAG_UI_DIAGNOSTICS_ENABLED="false"' in script
     assert "export RAG_RETRIEVAL_MODE=vector" in script
     assert "export RAG_PROMPT_VARIANT=baseline-current" in script
 
@@ -368,14 +990,33 @@ def test_remote_bootstrap_pins_vllm_transformers_compatibility(tmp_path: Path) -
             repo_root=tmp_path,
             retrieval_mode="hybrid",
             prompt_variant="citation-strict-refusal",
+            vllm_max_model_len=8192,
             ui_attachments_enabled=True,
+            ui_diagnostics_enabled=True,
         ),
         "bundle.tar.gz",
     )
 
     assert 'export RAG_UI_ATTACHMENTS_ENABLED="true"' in attachment_script
+    assert 'export RAG_UI_DIAGNOSTICS_ENABLED="true"' in attachment_script
     assert "export RAG_RETRIEVAL_MODE=hybrid" in attachment_script
     assert "export RAG_PROMPT_VARIANT=citation-strict-refusal" in attachment_script
+    assert "--max-model-len 8192" in attachment_script
+
+
+def test_remote_judge_script_uses_telemetry_and_download_hardening(tmp_path: Path) -> None:
+    _make_repo(tmp_path)
+    config = cloud.CloudRunConfig(repo_root=tmp_path)
+
+    script = cloud.remote_judge_script(config)
+
+    assert "uv run --no-sync vllm serve Qwen/Qwen2.5-14B-Instruct" in script
+    assert "export VLLM_NO_USAGE_STATS=1" in script
+    assert "export VLLM_DO_NOT_TRACK=1" in script
+    assert "export DO_NOT_TRACK=1" in script
+    assert "export HF_HUB_DISABLE_TELEMETRY=1" in script
+    assert "export HF_HUB_DISABLE_XET=1" in script
+    assert "--max-model-len 8192" in script
 
 
 def test_cloud_acceptance_wrapper_help() -> None:

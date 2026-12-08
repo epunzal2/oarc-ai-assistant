@@ -191,6 +191,8 @@ def parse_metadata_sidecar(path: str | Path) -> dict[str, Any]:
         source_path.with_suffix(".metadata.json"),
     ]
     for candidate in candidates:
+        if candidate.is_symlink():
+            raise ValueError("Metadata sidecars must not be symlinks")
         if candidate.exists():
             return json.loads(candidate.read_text(encoding="utf-8"))
     return {}

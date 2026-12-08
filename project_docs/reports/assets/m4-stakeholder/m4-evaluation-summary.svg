@@ -1,82 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2200 1500" width="2200" height="1500">
-<rect x="0" y="0" width="2200" height="1500" fill="white" />
-<text x="80" y="90" font-family="Helvetica, Arial, sans-serif" font-size="60" font-weight="700" fill="#222222" text-anchor="start">Automated accuracy and review queue</text>
-<text x="80" y="140" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#666666" text-anchor="start">Pass/fail is row-count based; manual review is advisory, not a hard failure.</text>
-<text x="660" y="220" font-family="Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#222222" text-anchor="start">Automated result</text>
-<text x="1510" y="220" font-family="Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#222222" text-anchor="start">Result</text>
-<text x="1760" y="220" font-family="Helvetica, Arial, sans-serif" font-size="34" font-weight="700" fill="#222222" text-anchor="start">Manual review</text>
-<text x="80" y="299" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">7B A40 baseline</text>
-<text x="80" y="336" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-7B | A40 | baseline | rows 90</text>
-<rect x="660" y="260" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="260" width="780.00" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="1050.0" y="303" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">90</text>
-<text x="1510" y="303" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">90/0</text>
-<rect x="1760" y="260" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="260" width="195.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="303" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">39</text>
-<text x="80" y="444" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">7B 4090 baseline</text>
-<text x="80" y="481" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-7B | RTX 4090 | baseline | rows 90</text>
-<rect x="660" y="405" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="405" width="780.00" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="1050.0" y="448" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">90</text>
-<text x="1510" y="448" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">90/0</text>
-<rect x="1760" y="405" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="405" width="205.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="448" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">41</text>
-<text x="80" y="589" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">14B A40 baseline</text>
-<text x="80" y="626" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-14B | A40 | baseline | rows 90</text>
-<rect x="660" y="550" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="550" width="771.33" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<rect x="1431.3333333333335" y="550" width="8.67" height="64" rx="0" fill="#CB4C49" stroke="none" stroke-width="1" />
-<text x="1045.6666666666667" y="593" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">89</text>
-<text x="1435.6666666666667" y="593" font-family="Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="white" text-anchor="middle">1</text>
-<text x="1510" y="593" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">89/1</text>
-<rect x="1760" y="550" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="550" width="210.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="593" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">42</text>
-<text x="80" y="734" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">7B A40 strict</text>
-<text x="80" y="771" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-7B | A40 | strict | rows 90</text>
-<rect x="660" y="695" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="695" width="780.00" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="1050.0" y="738" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">90</text>
-<text x="1510" y="738" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">90/0</text>
-<rect x="1760" y="695" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="695" width="220.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="738" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">44</text>
-<text x="80" y="879" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">7B A40 patched strict</text>
-<text x="80" y="916" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-7B | A40 | patched strict | rows 90</text>
-<rect x="660" y="840" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="840" width="780.00" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="1050.0" y="883" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">90</text>
-<text x="1510" y="883" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">90/0</text>
-<rect x="1760" y="840" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="840" width="210.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="883" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">42</text>
-<text x="80" y="1024" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">14B A40 patched strict</text>
-<text x="80" y="1061" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-14B | A40 | patched strict | rows 100</text>
-<rect x="660" y="985" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="985" width="756.60" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<rect x="1416.6" y="985" width="23.40" height="64" rx="0" fill="#CB4C49" stroke="none" stroke-width="1" />
-<text x="1038.3" y="1028" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">97</text>
-<text x="1428.3" y="1028" font-family="Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="white" text-anchor="middle">3</text>
-<text x="1510" y="1028" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">97/3</text>
-<rect x="1760" y="985" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="985" width="250.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="1028" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">50</text>
-<text x="80" y="1169" font-family="Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#222222" text-anchor="start">7B A40 patched strict ref</text>
-<text x="80" y="1206" font-family="Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#666666" text-anchor="start">Qwen2.5-7B | A40 | patched strict | rows 100</text>
-<rect x="660" y="1130" width="780.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="660" y="1130" width="780.00" height="64" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="1050.0" y="1173" font-family="Helvetica, Arial, sans-serif" font-size="29" font-weight="700" fill="white" text-anchor="middle">100</text>
-<text x="1510" y="1173" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">100/0</text>
-<rect x="1760" y="1130" width="250.00" height="64" rx="0" fill="#FFFFFF" stroke="#555555" stroke-width="2" />
-<rect x="1760" y="1130" width="245.00" height="64" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="2070" y="1173" font-family="Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#222222" text-anchor="start">49</text>
-<rect x="80" y="1340" width="36.00" height="28" rx="0" fill="#477EAE" stroke="none" stroke-width="1" />
-<text x="132" y="1365" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#222222" text-anchor="start">Pass</text>
-<rect x="340" y="1340" width="36.00" height="28" rx="0" fill="#CB4C49" stroke="none" stroke-width="1" />
-<text x="392" y="1365" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#222222" text-anchor="start">Fail</text>
-<rect x="600" y="1340" width="36.00" height="28" rx="0" fill="#D19236" stroke="none" stroke-width="1" />
-<text x="652" y="1365" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#222222" text-anchor="start">Manual review</text>
-<text x="80" y="1417" font-family="Helvetica, Arial, sans-serif" font-size="28" font-weight="400" fill="#666666" text-anchor="start">Historical rows use 90 executed questions; current comparison rows use the expanded 100-question suite.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1300" viewBox="0 0 1800 1300">
+<style>text { font-family: Helvetica, Arial, sans-serif; fill: #111827; }
+.title { font-size: 44px; font-weight: 700; }
+.subtitle { font-size: 24px; fill: #4b5563; }
+.header { font-size: 22px; font-weight: 700; fill: #374151; }
+.cell { font-size: 25px; }
+.small { font-size: 19px; fill: #4b5563; }
+.badge { font-size: 23px; font-weight: 700; fill: #ffffff; }
+.axis { font-size: 22px; fill: #4b5563; }
+.value { font-size: 24px; fill: #111827; }
+.note { font-size: 22px; fill: #4b5563; }</style>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="55" y="60" class="title">M4 RunPod Evaluation Summary</text>
+<text x="55" y="98" class="subtitle">100-question chatbot gate, live UI evidence, and sequential 14B judge review</text>
+<line x1="55" y1="130" x2="1745" y2="130" stroke="#d1d5db" stroke-width="2"/>
+<text x="55" y="178" class="header">Run</text>
+<text x="515" y="178" class="header">LLM</text>
+<text x="785" y="178" class="header">GPU</text>
+<text x="1015" y="178" class="header">Scope</text>
+<text x="1215" y="178" class="header">Hard gate</text>
+<text x="1450" y="178" class="header">Answer review</text>
+<rect x="40" y="190" width="1720" height="145" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+<text x="55" y="250" class="cell">Pre-M4a 14B full</text>
+<text x="55" y="285" class="small">patched strict</text>
+<text x="515" y="250" class="cell">Qwen2.5-14B</text>
+<text x="785" y="250" class="cell">A40</text>
+<text x="1015" y="250" class="cell">100 full</text>
+<rect x="1210" y="215" width="136" height="52" rx="10" fill="#b45309"/>
+<text x="1230" y="250" class="badge">97/3</text>
+<text x="1450" y="250" class="cell">50 heuristic</text>
+<rect x="40" y="360" width="1720" height="145" rx="10" fill="#f9fafb" stroke="#e5e7eb"/>
+<text x="55" y="420" class="cell">M4b 7B target</text>
+<text x="55" y="455" class="small">patched strict</text>
+<text x="515" y="420" class="cell">Qwen2.5-7B</text>
+<text x="785" y="420" class="cell">A40</text>
+<text x="1015" y="420" class="cell">12 target</text>
+<rect x="1210" y="385" width="136" height="52" rx="10" fill="#047857"/>
+<text x="1230" y="420" class="badge">12/0</text>
+<text x="1450" y="420" class="cell">9 heuristic</text>
+<rect x="40" y="530" width="1720" height="145" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+<text x="55" y="590" class="cell">M4b 14B target</text>
+<text x="55" y="625" class="small">patched strict</text>
+<text x="515" y="590" class="cell">Qwen2.5-14B</text>
+<text x="785" y="590" class="cell">A40</text>
+<text x="1015" y="590" class="cell">12 target</text>
+<rect x="1210" y="555" width="136" height="52" rx="10" fill="#047857"/>
+<text x="1230" y="590" class="badge">12/0</text>
+<text x="1450" y="590" class="cell">9 heuristic</text>
+<rect x="40" y="700" width="1720" height="145" rx="10" fill="#f9fafb" stroke="#e5e7eb"/>
+<text x="55" y="760" class="cell">M4b 32B target</text>
+<text x="55" y="795" class="small">patched strict</text>
+<text x="515" y="760" class="cell">Qwen2.5-32B</text>
+<text x="785" y="760" class="cell">A100 80GB</text>
+<text x="1015" y="760" class="cell">12 target</text>
+<rect x="1210" y="725" width="136" height="52" rx="10" fill="#047857"/>
+<text x="1230" y="760" class="badge">12/0</text>
+<text x="1450" y="760" class="cell">9 heuristic</text>
+<rect x="40" y="870" width="1720" height="145" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+<text x="55" y="930" class="cell">M4c 7B full corrected</text>
+<text x="55" y="965" class="small">patched strict</text>
+<text x="515" y="930" class="cell">Qwen2.5-7B</text>
+<text x="785" y="930" class="cell">A40</text>
+<text x="1015" y="930" class="cell">100 full</text>
+<rect x="1210" y="895" width="136" height="52" rx="10" fill="#047857"/>
+<text x="1230" y="930" class="badge">100/0</text>
+<text x="1450" y="930" class="cell">50 heuristic</text>
+<rect x="40" y="1040" width="1720" height="145" rx="10" fill="#f9fafb" stroke="#e5e7eb"/>
+<text x="55" y="1100" class="cell">M4c UI + judge run</text>
+<text x="55" y="1135" class="small">chat 7B, judge 14B</text>
+<text x="515" y="1100" class="cell">Qwen2.5-7B</text>
+<text x="785" y="1100" class="cell">A40</text>
+<text x="1015" y="1100" class="cell">100 full</text>
+<rect x="1210" y="1065" width="136" height="52" rx="10" fill="#047857"/>
+<text x="1230" y="1100" class="badge">100/0</text>
+<text x="1450" y="1100" class="cell">58 accept, 36 review, 6 reject</text>
+<text x="55" y="1250" class="note">Hard gate is automated. Answer review is semantic and still blocks production claims.</text>
 </svg>

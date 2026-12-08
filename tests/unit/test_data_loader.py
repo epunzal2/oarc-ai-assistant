@@ -5,7 +5,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from src.rag.data_loader import chunk_documents, load_markdown_documents
+from src.rag.data_loader import (
+    chunk_documents,
+    load_markdown_documents,
+    load_servicenow_documents,
+)
 
 
 def test_load_markdown_documents_supports_path_lists_and_front_matter(tmp_path: Path) -> None:
@@ -51,3 +55,24 @@ def test_chunk_documents_adds_stable_chunk_metadata(tmp_path: Path) -> None:
     assert chunks
     assert chunks[0].metadata["chunk_id"].startswith("local_university_hpc_guide:")
     assert chunks[0].metadata["content_hash"]
+
+
+def test_prepared_support_documents_are_marked_restricted(tmp_path: Path) -> None:
+    source = tmp_path / "prepared-support.jsonl"
+    source.write_text(
+        (
+            '{"text": "Private support body.", '
+            '"metadata": {"incident_number": "INC1234567", "state": "In Progress"}}\n'
+        ),
+        encoding="utf-8",
+    )
+
+    docs = load_servicenow_documents(source)
+
+    assert len(docs) == 1
+    assert docs[0].metadata["source_id"] == "internal_support_corpus"
+    assert docs[0].metadata["source_group"] == "restricted"
+    assert docs[0].metadata["source_visibility"] == "restricted"
+    assert docs[0].metadata["restricted_source"] is True
+    assert docs[0].metadata["citation_safe"] is False
+    assert docs[0].metadata["incident_number"] == "INC1234567"

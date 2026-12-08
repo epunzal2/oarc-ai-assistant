@@ -44,6 +44,9 @@ Those checks confirmed `vector_store_type=faiss`, backing provider `vllm`, backi
 
 ## Working Submission
 
+The command in this section records the May proof of concept. For the next operator session, use
+the full-corpus configuration below rather than the historical `faiss_amarel` default.
+
 Use a local Hugging Face-format model directory, not the GGUF model directories under
 `models/llm`.
 
@@ -67,6 +70,83 @@ It was rebuilt from the updated corpus and contained:
 index.faiss  23M
 index.pkl    20M
 ```
+
+## Next Operator Session: Full Corpus
+
+The November 29 operator requirement is to test the five graduate-research questions against the
+**entire permitted saved corpus** with a larger model. The guide-only local trial is a diagnostic
+comparison, not the configuration for this Slurm session. VPN connectivity does not authorize agent
+access: the human runs these commands, or explicitly approves Amarel access for this task first.
+
+Use the existing `full_corpus_20261013_v1` index: 1,126 deduplicated sources and 27,274 embedding
+children. It covers the saved Google Sites guide, Slurm Markdown, authoritative Rutgers captures,
+reference/vendor documentation, external HPC examples, existing full imports and onboarding.
+`docs/servicenow/` remains prohibited and excluded. This is a saved snapshot, not a fresh crawl.
+
+After the source, trusted index and model have been staged on Amarel, set `VLLM_MODEL` to the
+confirmed Hugging Face-format model directory. Select GPU resources and model context length
+appropriate to that model during the cluster preflight; the historical 8B result does not verify
+a larger model's memory requirements or availability.
+
+Run from the Amarel project directory, after activating its prepared environment:
+
+```bash
+export PROJECT_ROOT=/scratch/ep523/oarc-ai-assistant
+cd "$PROJECT_ROOT"
+export VLLM_MODEL="${VLLM_MODEL:?Set VLLM_MODEL to the staged HF-format model directory}"
+export RAG_GATEWAY_LLM_PROVIDER=vllm
+export RAG_GATEWAY_VECTOR_STORE=faiss
+export RAG_CORPUS_PROFILE=full-corpus
+export FAISS_INDEX_PATH="$PROJECT_ROOT/vector_index/full_corpus_20261013_v1"
+export SERVICE_NOW_DATA_PATH=/dev/null
+export EMBEDDING_MODEL=all-MiniLM-L6-v2
+export EMBEDDING_MODEL_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+export EMBEDDING_DEVICE=cpu
+export RAG_PROMPT_VARIANT=citation-strict-refusal
+export RAG_UI_ATTACHMENTS_ENABLED=false
+export RAG_UI_DIAGNOSTICS_ENABLED=false
+export MLFLOW_ENABLED=false
+export TELEMETRY_ENABLED=false
+
+if .venv/bin/python - <<'PY'
+import os
+from pathlib import Path
+
+from src.rag.knowledge_profile import validate_index_manifest
+from src.rag.prompting import rag_prompt_template
+
+model = Path(os.environ["VLLM_MODEL"])
+if not (model / "config.json").is_file():
+    raise SystemExit("VLLM_MODEL must be a staged HF-format model directory")
+manifest = validate_index_manifest(
+    Path(os.environ["FAISS_INDEX_PATH"]), os.environ["EMBEDDING_MODEL"], profile="full-corpus"
+)
+prompt = rag_prompt_template(os.environ["RAG_PROMPT_VARIANT"])
+assert "Answer from the saved corpus only." in prompt
+assert "saved Google Sites guide" not in prompt
+print("Profile:", manifest["profile"])
+print("Sources:", len(manifest["sources"]), "Chunks:", manifest["chunk_count"])
+print("Index version:", manifest["index_version"])
+PY
+then
+  sbatch --partition=gpu-redhat --export=ALL \
+    scripts/deployment/hpc/run_phase3_openwebui_verification.sbatch
+else
+  echo "Full-corpus preflight failed; job not submitted." >&2
+fi
+```
+
+The preflight rejects a guide-only, legacy or mismatched index before submission. It checks the
+model configuration file; model weights, tokenizer completeness, dependencies and GPU memory still
+need cluster verification. Stop if the preflight fails; do not substitute the guide-only index.
+
+After opening the job's printed SSH tunnel, verify that `/health` reports
+`backend.corpus_profile=full-corpus`, the full-corpus index path and the intended backing model.
+Open the gateway's `/ui` route and rerun all five original questions. Review the answer and admitted
+source sections together. Retrieval searches the whole permitted index but includes only relevant
+sections in each prompt. Rutgers evidence establishes local policy; upstream manuals describe
+generic software behavior; other institutions supply labeled examples only. Citations alone do
+not establish answer correctness, and a larger model does not repair irrelevant retrieval.
 
 ## UI Integration Scope
 

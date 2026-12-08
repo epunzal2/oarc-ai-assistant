@@ -7,6 +7,7 @@ from pathlib import Path
 from langchain_core.documents import Document
 from src.rag.config import DATA_PATH, SERVICE_NOW_DATA_PATH
 from src.rag.logger import get_logger
+from src.rag.knowledge_profile import FULL_PROFILE, VERSIONED_PROFILES, corpus_profile, profile_files
 from src.rag.source_metadata import (
     infer_source_metadata_from_path,
     parse_metadata_sidecar,
@@ -20,15 +21,23 @@ logger = get_logger(__name__)
 def load_servicenow_documents(servicenow_path=SERVICE_NOW_DATA_PATH):
     """Load prepared ServiceNow JSONL records into LangChain documents."""
 
+    if servicenow_path is None:
+        return []
+    if "servicenow" in Path(servicenow_path).parts:
+        raise ValueError("The prohibited ServiceNow directory must not be accessed")
+    if Path(servicenow_path).is_symlink():
+        raise ValueError("Support corpus paths must not be symlinks")
     logger.info(f"Loading documents from {servicenow_path}")
     documents = []
     try:
         with open(servicenow_path, 'r') as f:
             for line in f:
                 data = json.loads(line)
+                metadata = dict(data.get("metadata", {}) or {})
+                metadata.update(_restricted_support_metadata())
                 document = Document(
                     page_content=data.get("text", ""),
-                    metadata=data.get("metadata", {})
+                    metadata=metadata
                 )
                 documents.append(document)
         logger.info(f"Loaded {len(documents)} documents from ServiceNow.")
@@ -40,6 +49,8 @@ def load_servicenow_documents(servicenow_path=SERVICE_NOW_DATA_PATH):
 def load_documents(servicenow_path=SERVICE_NOW_DATA_PATH):
     """Load configured Markdown corpus and optional prepared ServiceNow records."""
 
+    if corpus_profile() in VERSIONED_PROFILES:
+        return load_markdown_documents()
     logger.info(f"Loading documents from {DATA_PATH}")
     markdown_documents = load_markdown_documents(DATA_PATH)
     logger.info(f"Loaded {len(markdown_documents)} documents.")
@@ -65,8 +76,27 @@ def chunk_documents(documents):
 def load_markdown_documents(data_path=DATA_PATH):
     """Load Markdown documents from one or more `os.pathsep`-separated roots."""
 
+    if corpus_profile() in VERSIONED_PROFILES:
+        documents = _enrich_markdown_documents([
+            Document(page_content=path.read_text(encoding="utf-8"), metadata={"source": str(path)})
+            for path in profile_files()
+        ])
+        if corpus_profile() == FULL_PROFILE:
+            # Prefer canonical paths when imports contain exact copies of saved guides.
+            unique = {}
+            for doc in documents:
+                key = stable_content_hash(doc.page_content)
+                existing = unique.get(key)
+                if existing is None or "staging" in Path(existing.metadata["source"]).parts:
+                    unique[key] = doc
+            documents = list(unique.values())
+        return documents
     documents = []
     for corpus_path in _iter_data_paths(data_path):
+        if "servicenow" in corpus_path.parts:
+            raise ValueError("The prohibited ServiceNow directory must not be accessed")
+        if corpus_path.is_symlink():
+            raise ValueError("Markdown corpus roots must not be symlinks")
         if not corpus_path.exists():
             logger.warning("Markdown corpus path does not exist: %s", corpus_path)
             continue
@@ -75,16 +105,42 @@ def load_markdown_documents(data_path=DATA_PATH):
                 page_content=path.read_text(encoding="utf-8", errors="ignore"),
                 metadata={"source": str(path)},
             )
-            for path in sorted(corpus_path.rglob("*.md"))
+            for path in _markdown_paths(corpus_path)
         ]
         documents.extend(_enrich_markdown_documents(loaded))
     return documents
+
+
+def _markdown_paths(root):
+    """Prune prohibited directories before traversal, including in legacy mode."""
+    paths = []
+    for parent, directories, filenames in os.walk(root, followlinks=False):
+        directories[:] = [name for name in directories if name.lower() != "servicenow"
+                          and not (Path(parent) / name).is_symlink()]
+        paths.extend(Path(parent) / name for name in filenames
+                     if name.endswith(".md") and not (Path(parent) / name).is_symlink())
+    return sorted(paths)
 
 
 def _iter_data_paths(data_path):
     for raw_path in str(data_path or "").split(os.pathsep):
         if raw_path:
             yield Path(raw_path)
+
+
+def _restricted_support_metadata():
+    """Mark prepared support records as non-public citation sources."""
+
+    return {
+        "source_id": "internal_support_corpus",
+        "source_title": "Restricted internal support source",
+        "title": "Restricted internal support source",
+        "source_group": "restricted",
+        "source_type": "internal_support_record",
+        "source_visibility": "restricted",
+        "restricted_source": True,
+        "citation_safe": False,
+    }
 
 
 def _enrich_markdown_documents(documents):
@@ -104,7 +160,16 @@ def _enrich_markdown_documents(documents):
             metadata.update(inferred)
             metadata.update(front_matter)
             metadata.update(sidecar)
-            metadata.setdefault("source", str(source_path))
+            # Front matter/sidecars cannot redirect the provenance to a different file.
+            metadata["source"] = str(source_path)
+            if corpus_profile() == FULL_PROFILE:
+                normalized = str(source_path).replace("\\", "/")
+                if ("docs/corpus/authoritative/" in normalized or "docs/onboarding/" in normalized):
+                    metadata.update(source_group="local", trust_tier="Tier 0", example_only=False)
+                elif "/external/" in normalized or "/external_hpc/" in normalized:
+                    metadata.update(source_group="external_hpc", trust_tier="Tier 2", example_only=True)
+                elif "/reference/" in normalized or "/official/" in normalized:
+                    metadata.update(source_group="reference", trust_tier="Tier 1", example_only=False)
             content = body
         else:
             metadata.update(infer_source_metadata_from_path("", content=content))

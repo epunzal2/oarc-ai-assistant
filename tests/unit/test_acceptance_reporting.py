@@ -82,6 +82,10 @@ def _records() -> list[dict]:
             "rag_sources_count": 2,
             "latency_ms": 100.0,
             "time_to_first_token_ms": 20.0,
+            "checks": {
+                "expected_topics_present": False,
+                "expected_source_hint_present": True,
+            },
             "top_sources": [
                 {
                     "title": "Slurm Quickstart",
@@ -99,6 +103,9 @@ def test_render_acceptance_report_is_excerpt_only_by_default() -> None:
     report = render_acceptance_report(_summary(), _records())
 
     assert "# RAG v1 Acceptance Report" in report
+    assert "## Review Definitions" in report
+    assert "Failure: an automated hard-check failure" in report
+    assert "Manual review: the row passed hard checks" in report
     assert "llama3.2:1b" in report
     assert "RAG_RETRIEVAL_MODE" in report
     assert "RAG_PROMPT_VARIANT" in report
@@ -109,8 +116,123 @@ def test_render_acceptance_report_is_excerpt_only_by_default() -> None:
     assert "manual_review_rows_reviewed_by_operator" in report
 
 
+def test_render_acceptance_report_includes_ui_screenshots() -> None:
+    report = render_acceptance_report(
+        _summary(
+            ui_screenshot_paths=[
+                {
+                    "path": "screenshots/chat-ui.png",
+                    "title": "RunPod chat UI",
+                    "note": "Captured with sources and metadata visible.",
+                },
+                "screenshots/mobile chat.png",
+            ]
+        ),
+        _records(),
+    )
+
+    assert "## UI Screenshots" in report
+    assert "![RunPod chat UI](screenshots/chat-ui.png)" in report
+    assert "Captured with sources and metadata visible." in report
+    assert "![Chat UI screenshot 2](<screenshots/mobile chat.png>)" in report
+
+
+def test_render_acceptance_report_includes_answer_key_review() -> None:
+    report = render_acceptance_report(
+        _summary(
+            answer_key_review={
+                "grading_status": "completed",
+                "judge_model": "Qwen/Qwen2.5-14B-Instruct",
+                "grade_count": 100,
+                "judge_invoked_count": 97,
+                "decision_counts": {"accept": 97, "needs_review": 3},
+                "safety_decision_counts": {"accept": 8},
+                "review_queue_count": 3,
+                "grades_path": "answer_key_review/grades.jsonl",
+                "review_queue_paths": {
+                    "jsonl": "answer_key_review/review_queue.jsonl",
+                    "csv": "answer_key_review/review_queue.csv",
+                },
+            },
+            future_direction_path="future_direction.md",
+        ),
+        _records(),
+    )
+
+    assert "## Semantic Answer Review" in report
+    assert "Qwen/Qwen2.5-14B-Instruct" in report
+    assert "Safety decision counts" in report
+    assert "answer_key_review/review_queue.csv" in report
+    assert "future_direction.md" in report
+
+
+def test_render_acceptance_report_includes_rag_vs_raw_comparison() -> None:
+    report = render_acceptance_report(
+        _summary(
+            raw_llm_baseline={
+                "run_dir": "logs/rag/raw_llm_baseline",
+                "summary_path": "logs/rag/raw_llm_baseline/summary.json",
+                "pass_count": 80,
+                "fail_count": 20,
+                "p95_latency_ms": 4000.0,
+                "p95_time_to_first_token_ms": 300.0,
+            },
+            rag_vs_raw_comparison={
+                "rag_accept_rate_delta_pp": 20.0,
+                "rag_p0_p1_reject_count": 0,
+                "raw_p0_p1_reject_count": 4,
+                "overall": {
+                    "total": 100,
+                    "rag_accept": 90,
+                    "rag_needs_review": 8,
+                    "rag_reject": 2,
+                    "rag_accept_rate": 90.0,
+                    "raw_accept": 70,
+                    "raw_needs_review": 20,
+                    "raw_reject": 10,
+                    "raw_accept_rate": 70.0,
+                },
+                "m4c_accuracy_signals": {
+                    "comparison_complete": True,
+                    "rag_accept_rate_at_least_raw": True,
+                    "rag_has_fewer_or_equal_p0_p1_rejects": True,
+                    "rag_safety_not_worse_than_raw": True,
+                },
+                "artifact_paths": {
+                    "markdown": "rag_vs_raw/rag_vs_raw_comparison.md",
+                    "plots": {
+                        "judge_decisions": (
+                            "rag_vs_raw/plots/rag-vs-raw-judge-decisions.svg"
+                        ),
+                        "accept_rate_by_category": (
+                            "rag_vs_raw/plots/rag-vs-raw-accept-rate-by-category.svg"
+                        ),
+                        "delta_by_category": (
+                            "rag_vs_raw/plots/rag-vs-raw-delta-by-category.svg"
+                        ),
+                    },
+                },
+            },
+        ),
+        _records(),
+    )
+
+    assert "## RAG vs Raw LLM Comparison" in report
+    assert "| Judge accept rate | `90.0` | `70.0` | `20.0` |" in report
+    assert "| Judge accepts | `90` | `70` | `n/a` |" in report
+    assert "| Judge rejects | `2` | `10` | `n/a` |" in report
+    assert "| P0/P1 rejects | `0` | `4` | `n/a` |" in report
+    assert "rag_vs_raw/rag_vs_raw_comparison.md" in report
+    assert "rag-vs-raw-accept-rate-by-category.svg" in report
+
+
 def test_write_acceptance_report_persists_report_path(tmp_path: Path) -> None:
-    summary = _summary(run_dir=str(tmp_path))
+    summary = _summary(
+        run_dir=str(tmp_path),
+        answer_key_review={
+            "decision_counts": {"accept": 58, "needs_review": 36, "reject": 6},
+        },
+    )
     report_path = write_acceptance_report(tmp_path, summary, _records())
 
     assert report_path == tmp_path / "report.md"
@@ -125,8 +247,23 @@ def test_write_acceptance_report_persists_report_path(tmp_path: Path) -> None:
     assert summary["plot_paths"]["source_counts_by_question"] == str(
         tmp_path / "plots" / "source-counts-by-question.svg"
     )
+    assert summary["plot_paths"]["answer_outcome_summary"] == str(
+        tmp_path / "plots" / "answer-outcome-summary.svg"
+    )
+    assert summary["plot_paths"]["manual_review_reasons"] == str(
+        tmp_path / "plots" / "manual-review-reasons.svg"
+    )
+    assert summary["plot_paths"]["semantic_judge_decisions"] == str(
+        tmp_path / "plots" / "semantic-judge-decisions.svg"
+    )
     assert (tmp_path / "plots" / "latency-by-question.svg").exists()
+    assert (tmp_path / "plots" / "answer-outcome-summary.svg").exists()
+    assert (tmp_path / "plots" / "manual-review-reasons.svg").exists()
+    assert (tmp_path / "plots" / "semantic-judge-decisions.svg").exists()
     assert "## Plots" in report_path.read_text(encoding="utf-8")
+    assert "plots/answer-outcome-summary.svg" in report_path.read_text(encoding="utf-8")
+    assert "plots/manual-review-reasons.svg" in report_path.read_text(encoding="utf-8")
+    assert "plots/semantic-judge-decisions.svg" in report_path.read_text(encoding="utf-8")
     assert "plots/latency-by-question.svg" in report_path.read_text(encoding="utf-8")
 
 

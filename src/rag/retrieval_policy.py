@@ -21,7 +21,7 @@ SLURM_BEHAVIOR_RE = re.compile(
     re.IGNORECASE,
 )
 EXPLICIT_EXAMPLE_RE = re.compile(
-    r"\b(example|examples|other centers?|nersc|yale|princeton)\b|"
+    r"\b(other (?:centers?|clusters?|universities|institutions)|nersc|yale|princeton|mit supercloud)\b|"
     r"\bexternal\s+(?:example|examples|center|centers|hpc|cluster|site|docs|documentation)\b",
     re.IGNORECASE,
 )
@@ -184,6 +184,12 @@ def _authority_score(metadata: dict[str, Any], *, local_query: bool, slurm_query
 
     if metadata.get("local_conflict_risk") == "high":
         score -= 5.0
+    source_path = str(metadata.get("source") or "")
+    if local_query and source_group == "local" and any(
+        root in source_path for root in ("docs/google_sites_guide/", "docs/corpus/authoritative/")
+    ):
+        # Saved policy pages precede imported support templates within the local tier.
+        score += 30.0
     return score
 
 

@@ -557,9 +557,15 @@ function SourceInspector({
       <div className="inspector-section">
         <div className="section-title">
           <h2>Sources</h2>
-          <span>{details.requestId}</span>
+          <span>
+            {gateway.sourceDetailsEnabled ? details.requestId : `${details.sources.length} used`}
+          </span>
         </div>
-        <SourceList sources={details.sources} />
+        {gateway.sourceDetailsEnabled ? (
+          <SourceList sources={details.sources} />
+        ) : (
+          <SourceSummary count={details.sources.length} />
+        )}
       </div>
       <div className="inspector-section">
         <h2>Run</h2>
@@ -574,18 +580,34 @@ function SourceInspector({
             <dt>Model</dt>
             <dd>{details.model || gateway.model}</dd>
           </div>
-          <div>
-            <dt>Base URL</dt>
-            <dd>{gateway.baseUrl}</dd>
-          </div>
-          <div>
-            <dt>Vector store</dt>
-            <dd>{gateway.vectorStore}</dd>
-          </div>
+          {gateway.diagnosticsEnabled ? (
+            <>
+              <div>
+                <dt>Base URL</dt>
+                <dd>{gateway.baseUrl}</dd>
+              </div>
+              <div>
+                <dt>Vector store</dt>
+                <dd>{gateway.vectorStore}</dd>
+              </div>
+            </>
+          ) : null}
         </dl>
-        <pre className="metadata">{JSON.stringify(details.metadata || {}, null, 2)}</pre>
+        {gateway.diagnosticsEnabled ? (
+          <pre className="metadata">{JSON.stringify(details.metadata || {}, null, 2)}</pre>
+        ) : null}
       </div>
     </aside>
+  );
+}
+
+function SourceSummary({ count }: { count: number }) {
+  return (
+    <div className="source-summary">
+      <strong>{count}</strong>
+      <span>{count === 1 ? "source used" : "sources used"}</span>
+      <p>Source details hidden for this deployment.</p>
+    </div>
   );
 }
 
@@ -616,6 +638,11 @@ function SourceList({ sources }: { sources: RagSource[] }) {
               <MetaChip label="tier" value={source.trust_tier} />
             </div>
             {source.snippet ? <p>{source.snippet}</p> : null}
+            {!source.snippet && source.snippet_redacted ? (
+              <p className="source-redacted">
+                Source text hidden; citation metadata only.
+              </p>
+            ) : null}
           </article>
         );
       })}

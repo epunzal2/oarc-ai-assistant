@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1.7
+#
+# OARC RAG gateway image for Azure Container Apps.
+#
+# Build ONLY from the clean context staged by scripts/deployment/azure/40_build_image.sh.
+# That context is an allowlist (code, Google Sites guide, one FAISS index); the repository
+# root is never sent, so restricted data such as docs/servicenow/ cannot enter the image.
+#
+# Differences from ./Dockerfile (Mac mini): CPU-only torch (no CUDA wheels), the embedding
+# model and FAISS index are baked in, the process runs as a non-root user, and the model
+# backend defaults to Microsoft Foundry.
+
+FROM python:3.11-slim
+
+ARG TORCH_VERSION=2.5.1
+ARG EMBEDDING_REPO=sentence-transformers/all-MiniLM-L6-v2
+ARG EMBEDDING_REVISION=1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    VIRTUAL_ENV=/app/.venv \
+    PATH="/app/.venv/bin:${PATH}" \
+    HF_HOME=/opt/hf \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl libmagic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:0.8.15 /uv /usr/local/bin/uv
+
+# Locked dependencies, minus the CUDA torch stack; torch comes from the CPU wheel index.
+COPY pyproject.toml uv.lock ./
+RUN uv venv /app/.venv --python /usr/local/bin/python3 \
+    && uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt \
+    && grep -viE '^(torch|triton|nvidia-)' /tmp/requirements.txt > /tmp/requirements-cpu.txt \
+    && uv pip install --python /app/.venv/bin/python "torch==${TORCH_VERSION}" \
+        --index-url https://download.pytorch.org/whl/cpu \
+    && uv pip install --python /app/.venv/bin/python -r /tmp/requirements-cpu.txt \
+    && rm -f /tmp/requirements.txt /tmp/requirements-cpu.txt
+
+# Pinned query-embedding model, cached so the container runs offline.
+# PyTorch safetensors weights only (skips ONNX/OpenVINO/TF copies: ~90 MB instead of ~900 MB).
+RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('${EMBEDDING_REPO}', revision='${EMBEDDING_REVISION}', ignore_patterns=['onnx/*', 'openvino/*', '*.h5', '*.ot', '*.msgpack', 'pytorch_model.bin'])"
+
+COPY configs/ ./configs/
+COPY docs/google_sites_guide/ ./docs/google_sites_guide/
+COPY src/ ./src/
+COPY vector_index/active/ ./vector_index/active/
+
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /app/logs \
+    && chown -R app:app /app/logs
+USER app
+
+ENV HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    EMBEDDING_DEVICE=cpu \
+    EMBEDDING_MODEL_REVISION=${EMBEDDING_REVISION} \
+    RAG_GATEWAY_VECTOR_STORE=faiss \
+    FAISS_INDEX_PATH=vector_index/active \
+    RAG_CORPUS_PROFILE=full-corpus \
+    RAG_PROMPT_VARIANT=citation-strict-refusal \
+    RAG_GATEWAY_LLM_PROVIDER=azure_foundry \
+    RAG_UI_ATTACHMENTS_ENABLED=false \
+    MLFLOW_ENABLED=false \
+    TELEMETRY_ENABLED=false
+
+EXPOSE 8088
+CMD ["uvicorn", "src.rag.api:app", "--host", "0.0.0.0", "--port", "8088"]

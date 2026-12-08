@@ -1,10 +1,14 @@
 """Provider tests that avoid real model servers by mocking HTTP requests."""
 
 from importlib import reload
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import requests
+
 from src.rag import config as config_module
-from src.rag.llm_provider import VLLMProvider
+from src.rag import llm_provider
+from src.rag.llm_provider import VLLMProvider, tokenize_len
 
 
 def test_vllm_provider_non_streaming(monkeypatch):
@@ -97,3 +101,42 @@ def test_config_provider_kwargs(monkeypatch):
     ):
         monkeypatch.delenv(key, raising=False)
     reload(config_module)
+
+
+def test_tokenize_len_falls_back_offline_and_caches_failure(monkeypatch):
+    calls = []
+
+    def _offline_get_encoding(name: str):
+        calls.append(name)
+        raise requests.exceptions.ConnectionError("offline")
+
+    monkeypatch.setattr(
+        llm_provider,
+        "tiktoken",
+        SimpleNamespace(get_encoding=_offline_get_encoding),
+    )
+
+    assert tokenize_len("") == 0
+    assert tokenize_len("abcdefgh") == 2
+    assert tokenize_len("abcdefghijkl") == 3
+    # Failure for cl100k_base is cached so offline compute nodes do not retry network calls.
+    assert calls == ["cl100k_base"]
+
+
+def test_tokenize_len_unknown_encoding_falls_back_to_cl100k_base(monkeypatch):
+    class _StubEncoder:
+        def encode(self, text: str):
+            return text.split()
+
+    def _get_encoding(name: str):
+        if name == "cl100k_base":
+            return _StubEncoder()
+        raise KeyError(name)
+
+    monkeypatch.setattr(
+        llm_provider,
+        "tiktoken",
+        SimpleNamespace(get_encoding=_get_encoding),
+    )
+
+    assert tokenize_len("one two three", encoding="unknown_enc") == 3

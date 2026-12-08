@@ -15,7 +15,7 @@ except Exception:  # pragma: no cover - optional dependency
     mlflow = None
 
 from langchain_core.prompts import PromptTemplate
-from langchain_core.runnables import RunnableLambda, RunnablePassthrough
+from langchain_core.runnables import RunnableLambda
 from langchain_core.output_parsers import StrOutputParser
 
 try:
@@ -35,6 +35,10 @@ from src.rag.vector_store import (
 from src.rag.llm_provider import get_llm_provider
 from src.rag.logger import get_logger
 from src.rag import config
+from src.rag.conversation import request_context, retrieval_query
+from src.rag.knowledge_profile import (
+    VERSIONED_PROFILES, corpus_profile, expand_sections, format_evidence, validate_index_manifest,
+)
 from src.rag.telemetry import get_sampler
 from src.rag.retrieval_policy import LocalGuideFallbackRetriever, maybe_wrap_retriever
 from src.rag.hybrid_retriever import (
@@ -45,6 +49,7 @@ from src.rag.hybrid_retriever import (
 from src.rag.prompting import (
     build_rag_prompt_inputs,
     citation_strict_refusal_response,
+    deterministic_grounded_response,
     normalize_prompt_variant,
     rag_prompt_template,
     unsupported_named_context_response,
@@ -117,7 +122,7 @@ class InstrumentedRAGChain:
 
         record = {
             "query_id": f"req{next(self._counter)}",
-            "question": prompt,
+            "question": request_context(prompt)["question"],
             "answer": answer,
             "retrieved_doc_ids": retrieved_ids,
         }
@@ -182,7 +187,14 @@ class InstrumentedRAGChain:
         """Return safe diagnostics from the most recent retrieval when available."""
 
         diagnostics = retrieval_diagnostics(self._retriever)
-        return {"retrieval_diagnostics": diagnostics} if diagnostics else {}
+        return {
+            "retrieval_diagnostics": diagnostics,
+            "index_version": self.index_version,
+            "corpus_hash": self.corpus_hash,
+            "prompt_version": self.prompt_version,
+            "retriever_version": self.retriever_version,
+            "corpus_profile": self.retriever_descriptor.get("corpus_profile", "legacy"),
+        }
 
     def __getattr__(self, item):
         return getattr(self._chain, item)
@@ -209,12 +221,15 @@ def create_rag_chain(
     llm=None,
     llm_provider_kwargs: Optional[Dict[str, Any]] = None,
     max_context_chars: Optional[int] = None,
+    *,
+    include_generator_evidence: bool = False,
 ):
     """Create an instrumented retriever-plus-LLM RAG chain.
 
     Callers may inject a retriever or LLM for tests/evaluation. When they do
     not, this function resolves the configured vector store and provider from
-    environment-backed settings in `src.rag.config`.
+    environment-backed settings in `src.rag.config`. Evaluation callers may
+    request the exact retrieved text passed to the synchronous generator.
     """
 
     provider_name = (llm_provider_name or config.DEFAULT_LLM_PROVIDER).lower()
@@ -372,6 +387,11 @@ def create_rag_chain(
         return _ENCODING.decode(toks_accum)
 
     def format_docs(docs):
+        if corpus_profile() in VERSIONED_PROFILES:
+            return format_evidence(
+                docs, char_limit=max_context_chars or 12000,
+                token_limit=max_context_tokens, encoding=_ENCODING,
+            )[0]
         if max_context_tokens:
             return _join_trim_by_tokens(docs, max_context_tokens)
         text = "\n\n".join(doc.page_content for doc in docs)
@@ -381,16 +401,25 @@ def create_rag_chain(
 
     def retrieve_docs(question: str):
         if hasattr(retriever, "invoke"):
-            return retriever.invoke(question)
-        if hasattr(retriever, "get_relevant_documents"):
-            return retriever.get_relevant_documents(question)
-        return retriever(question)
+            docs = retriever.invoke(question)
+        elif hasattr(retriever, "get_relevant_documents"):
+            docs = retriever.get_relevant_documents(question)
+        else:
+            docs = retriever(question)
+        if corpus_profile() in VERSIONED_PROFILES:
+            docs = expand_sections(docs)
+            _, docs = format_evidence(
+                docs, char_limit=max_context_chars or 12000,
+                token_limit=max_context_tokens, encoding=_ENCODING,
+            )
+        return docs
 
-    def build_prompt_text(question: str, docs) -> str:
+    def build_prompt_text(question: str, docs, history=None) -> str:
         return prompt.format(
             **build_rag_prompt_inputs(
                 question=question,
                 context=format_docs(docs),
+                history=history,
             )
         )
 
@@ -398,6 +427,15 @@ def create_rag_chain(
         strict_response = citation_strict_refusal_response(question, prompt_variant)
         if strict_response is not None:
             return strict_response, "citation_strict_refusal"
+        if corpus_profile() in VERSIONED_PROFILES and not docs:
+            return (
+                "The saved corpus does not establish an answer from the available "
+                "evidence. Please clarify the cluster task or consult OARC support.",
+                "missing_corpus_evidence",
+            )
+        deterministic_response = deterministic_grounded_response(question)
+        if deterministic_response is not None:
+            return deterministic_response
         unsupported_response = unsupported_named_context_response(
             question=question,
             context=format_docs(docs),
@@ -410,7 +448,9 @@ def create_rag_chain(
         if llm_provider is None:
             raise NotImplementedError("Streaming requires a provider-backed RAG chain.")
 
-        docs = retrieve_docs(question)
+        request = request_context(question)
+        question = request["question"]
+        docs = retrieve_docs(retrieval_query(request))
         metadata = {"retrieval_diagnostics": retrieval_diagnostics(retriever)}
         guard = evidence_guard_response(question, docs)
         if guard is not None:
@@ -421,7 +461,7 @@ def create_rag_chain(
                 "chunks": [guard_response],
                 "metadata": metadata,
             }
-        prompt_text = build_prompt_text(question, docs)
+        prompt_text = build_prompt_text(question, docs, request["history"])
         if llm_provider.supports_streaming():
             response = llm_provider.generate(prompt_text, stream=True)
             chunks: Iterable[str] = response.stream or []
@@ -434,32 +474,37 @@ def create_rag_chain(
             "metadata": metadata,
         }
 
-    def answer_from_payload(payload: dict[str, Any]) -> str:
+    def answer_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
         docs = payload["context"]
         question = payload["question"]
         guard = evidence_guard_response(question, docs)
         if guard is not None:
             guard_response, _guard_name = guard
-            return guard_response
-        return (
+            return {**payload, "answer": guard_response}
+        evidence = format_docs(docs)
+        answer = (
             prompt
             | llm
             | StrOutputParser()
         ).invoke(
             build_rag_prompt_inputs(
                 question=question,
-                context=format_docs(docs),
+                context=evidence,
+                history=payload.get("history"),
             )
         )
+        result = {**payload, "answer": answer}
+        if include_generator_evidence:
+            result["generator_evidence"] = evidence
+        return result
+
+    def retrieve_request(value):
+        request = request_context(value)
+        return {**request, "context": retrieve_docs(retrieval_query(request))}
 
     rag_chain = (
-        {
-            "context": retriever,
-            "question": RunnablePassthrough()
-        }
-        | RunnablePassthrough.assign(
-            answer=RunnableLambda(answer_from_payload)
-        )
+        RunnableLambda(retrieve_request)
+        | RunnableLambda(answer_from_payload)
     )
 
     logger.info("RAG chain created successfully.")
@@ -485,6 +530,7 @@ def create_rag_chain(
         "max_context_tokens": max_context_tokens,
         "max_context_chars": max_context_chars,
         "prompt_variant": prompt_variant,
+        "corpus_profile": corpus_profile(),
     }
     if retriever is not None:
         retriever_descriptor["retriever_cls"] = retriever.__class__.__name__
@@ -514,6 +560,10 @@ def create_rag_chain(
     }
     index_version = InstrumentedRAGChain._hash_config(index_descriptor)
     corpus_hash = InstrumentedRAGChain._hash_config(corpus_descriptor)
+    if corpus_profile() in VERSIONED_PROFILES and not custom_retriever:
+        manifest = validate_index_manifest(Path(config.FAISS_INDEX_PATH), config.EMBEDDING_MODEL)
+        index_version = manifest["index_version"]
+        corpus_hash = manifest["corpus_hash"]
     return InstrumentedRAGChain(
         rag_chain,
         provider_name=provider_name,
