@@ -1,0 +1,38 @@
+flowchart TB
+    subgraph B1["Band 1: Interaction & Agent Orchestration"]
+        U["User"] --> CLI["OpenCode CLI<br/>hpcGPT site module"]
+        CLI --> AM["Agent Mode<br/>Support | Debug | Learning"]
+        AM --> LLM["Hosted LLM Endpoint (Remote)<br/>reasoning and generation"]
+    end
+
+    subgraph B2["Band 2: MCP Tool Interfaces (FastMCP over Streamable HTTP)"]
+        M1["Slurm<br/>Query Cluster & Job Status"]
+        M2["Documentation<br/>Query System Documentation"]
+        M3["Reporting<br/>Escalate unresolvable issues to staff"]
+        M4["Knowledge Base<br/>Query DB for similar issues"]
+    end
+
+    subgraph B3["Band 3: External Knowledge Sources"]
+        E1["Slurm CLI<br/>Scheduler & Account Information"]
+        E2["User Documentation<br/>Resource-curated content"]
+        E3["Ticketing System<br/>Current & Historical Issues (Jira / Email)"]
+        E4["Q&A Knowledge Base<br/>SQLite FTS5 + BM25"]
+        BR["Ticket Knowledge Base Pipeline"]
+        E3 --> BR --> E4
+    end
+
+    subgraph B4["Band 4: Ticket Knowledge Base Pipeline (Expanded — Slide 6 & Slide 9)"]
+        P1["1. Prep Ticket Prompts<br/>normalize ticket data & convert to prompts"]
+        P2["2. LLM Summarization<br/>Q/A Pair format removing PII"]
+        P3["3. PII Check<br/>LLM as Judge to detect remaining PII"]
+        P4["4. Duplicate Removal<br/>Cluster Q/A pairs by topic & dedup"]
+        P5["5. FTS5/BM25 Index<br/>privacy-aware abstraction"]
+        P1 --> P2 --> P3 --> P4 --> P5
+    end
+
+    CLI --> M1 & M2 & M3 & M4
+    M1 --> E1
+    M2 --> E2
+    M3 --> E3
+    M4 --> E4
+    BR -.->|"Expanded"| B4

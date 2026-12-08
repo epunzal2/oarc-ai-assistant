@@ -1,0 +1,25 @@
+flowchart TB
+    subgraph PRIV["Trust Zone 1: Private On-Prem Amarel Storage (0700, Never in Git)"]
+        RAW["ServiceNow Resolved Ticket Export<br/>(Closed Technical Queues Only)"]
+        S0["Stage 0: Scope & Sensitivity Filter<br/>Drop work_notes, access/password, HIPAA/FERPA/HR"]
+        S1["Stage 1: Deterministic Pre-Scrub (deid-local)<br/>Mask NetIDs, names, emails, /home/*, /projects/f_*, INC IDs<br/>Preserve amarel.rutgers.edu, modules, Slurm flags, errors"]
+        S2["Stage 2: On-Prem vLLM Q&amp;A Distillation<br/>Qwen2.5-14B / 32B-AWQ (offline, temp=0)<br/>Extract generalized Q&amp;A + reusability score (1-5)"]
+        S3["Stage 3: Dual Fail-Closed Privacy Gate<br/>(a) Regex/NER zero-PII audit<br/>(b) Independent LLM-as-Judge re-ID check"]
+        S4["Stage 4: Clustering, Dedup &amp; Conflict Check<br/>Offline MiniLM clustering + canonical synthesis<br/>Audit against live amarel_snapshot.py (EL9.6 / Slurm 25.11.8)"]
+        RAW --> S0 --> S1 --> S2 --> S3 --> S4
+    end
+
+    subgraph GATE["Trust Zone 2: Human Governance &amp; Artifact Contract"]
+        SME["Stage 5: OARC SME Review Queue<br/>Verify technical accuracy, privacy, &amp; review_by date"]
+        ART["Approved Curated Markdown KB Artifacts<br/>YAML front matter (Tier 0.5, ticket_count, zero PII/INC IDs)"]
+        SME --> ART
+    end
+
+    subgraph SERVE["Trust Zone 3: Online Serving Consumers (Zero Raw Ticket Access)"]
+        OARC["oarc-ai-assistant Repo<br/>docs/corpus/curated_kb/amarel/<br/>FAISS + Inverted BM25 + RRF + /ui"]
+        MCP["Future Rutgers hpcGPT MCP Stack<br/>FastMCP Knowledge Base Server<br/>(SQLite FTS5 / BM25)"]
+    end
+
+    S4 -->|"Staged PR / Review Bundle"| SME
+    ART -->|"Immutable knowledge_manifest.json"| OARC
+    ART -.->|"Shared KB Source (Future)"| MCP

@@ -1,0 +1,16 @@
+flowchart LR
+    Q["User Query<br/>(/ui or API)"] --> RET["Hybrid Retrieval<br/>FAISS Vector + Inverted BM25 + RRF"]
+    RET --> POL["Authority &amp; Freshness Policy"]
+
+    subgraph TIERS["Authority Ranking Hierarchy"]
+        T0["Tier 0: Canonical OARC &amp; Amarel Docs<br/>docs/corpus/authoritative/ &amp; google_sites_guide/<br/>(+330 to +345 on local queries)"]
+        T05["Tier 0.5: Curated Ticket Q&amp;A KB (local_kb)<br/>docs/corpus/curated_kb/amarel/<br/>(+285 local / +200 general; -80 if expired)"]
+        T1["Tier 1: Upstream Slurm &amp; Official Docs<br/>(+260 Slurm / +210 official)"]
+        T2["Tier 2: External HPC Examples<br/>(Suppressed on local queries)"]
+        T0 --> T05 --> T1 --> T2
+    end
+
+    POL --> TIERS
+    TIERS --> LLM["On-Prem Amarel vLLM<br/>(Qwen2.5-14B / 32B-AWQ)<br/>Strict Citation &amp; Refusal Prompt"]
+    LLM --> ANS["Grounded Answer + Citations"]
+    ANS -.->|"Unresolved / Account-Specific<br/>(User-Consented)"| ESC["Draft Support Request<br/>(Sanitized Summary -> OARC ServiceNow)"]

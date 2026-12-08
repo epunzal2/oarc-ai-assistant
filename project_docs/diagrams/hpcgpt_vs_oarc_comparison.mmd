@@ -1,0 +1,21 @@
+flowchart TB
+    subgraph TOP["TOP: hpcGPT Reference Architecture (SC26 / HUST Workshop — Slides 6–9, 12)"]
+        H_UI["OpenCode CLI (Login-Node Client)<br/>Modes: Support / Debug / Learning"]
+        H_MCP["4 Separate FastMCP Servers (Dedicated Host)<br/>Slurm | Documentation (RAG) | Reporting (/report) | Knowledge Base"]
+        H_PIPE["5-Stage Continuous Ticket Pipeline (LLM-Only Privacy)<br/>Prep Prompts -> LLM Q/A Summary -> LLM-as-Judge PII -> Topic Dedup -> SQLite FTS5/BM25"]
+        H_LLM["Hosted OpenAI-Compatible LLM (On-Prem Lumen, Inference-Only)"]
+        H_UI --> H_MCP --> H_LLM
+        H_PIPE -->|"Feeds KB MCP Server"| H_MCP
+    end
+
+    subgraph BOT["BOTTOM: Proposed Rutgers OARC Two-Repo Architecture (oarc-ticket-kb -> oarc-ai-assistant)"]
+        O_PRIV["Repo 1: oarc-ticket-kb (Private Amarel /scratch 0700 — Never in Git)<br/>Stage 0 Filter -> Stage 1 deid-local Deterministic Pre-Scrub -> Stage 2 On-Prem vLLM Q&A<br/>-> Stage 3 Dual Privacy Gate (Regex/NER + Judge) -> Stage 4 Clustering + amarel_snapshot.py Conflict Audit"]
+        O_GATE["Governance Contract: Stage 5 OARC SME Review Queue<br/>Approved Zero-PII Markdown (YAML Tier 0.5, review_by expiry, zero INC/NetIDs)"]
+        O_SERVE["Repo 2: oarc-ai-assistant (Public Online Serving — Web /ui + OpenAI API)<br/>Unified Hybrid Retrieval (FAISS + Inverted BM25 + RRF) + Authority Stack (Tier 0 > Tier 0.5 > Tier 1)<br/>-> On-Prem Amarel vLLM (Qwen2.5-14B / 32B-AWQ) + Consent-Based Draft Support Request"]
+        O_MCP["Optional Future Convergence: Rutgers hpcGPT FastMCP KB Server (Shared Curated KB)"]
+        O_PRIV -->|"Zero-PII Staged PR"| O_GATE
+        O_GATE -->|"SHA-256 Manifest"| O_SERVE
+        O_GATE -.->|"Zero Duplicate Curation"| O_MCP
+    end
+
+    TOP -.->|"Hardened for Rutgers OARC:<br/>+2-Repo Isolation  +deid-local Pre-Scrub  +SME Gate  +Tier 0>0.5 & Staleness Decay"| BOT
