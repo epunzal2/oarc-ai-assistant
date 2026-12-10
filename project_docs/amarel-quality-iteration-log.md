@@ -63,21 +63,37 @@ changes per iteration, and measurable before/after results so progress stays evi
 
 ---
 
-## Iteration 2 — `full_corpus_20261208_v2` + Inverted-Index BM25 + RRF + Ranking & Prompt Fixes (2026-12-08, Ready to Sync)
+## Iteration 2 — `full_corpus_20261208_v2` + Inverted-Index BM25 + RRF + Ranking & Prompt Fixes (2026-12-08)
+
+### Changes Implemented
 - **Authoritative Dec 8 Amarel doc** (`docs/corpus/authoritative/amarel/operations/amarel-slurm-partitions-and-limits-2026-12-08.md`): `Slurm 25.11.8`, `EL9.6`, general-access partitions, `ampere`/`adalovelace`/`volta` GPUs, clean GPU `sbatch`/`srun` examples, `sinfo -R` offline-node inspection, `https://it.rutgers.edu/research-computing/amarel-system-status/` maintenance check (`scontrol show res | grep aint`), and `help@oarc.rutgers.edu` (zero NetIDs or private owner queues).
 - **Corpus noise filtering (`src/rag/knowledge_profile.py`):** Excluded **414** build-time noise files (`236` past OARC events, `172` dated `communications-archive` newsletters, `5` Slurm meta pages including `publications.md`, `1` NCAR PBS doc) in `profile_files()` while preserving `v1` manifest rollback validation.
-- **Inverted-index BM25 (`src/rag/vector_store.py`):** Replaced per-query full-corpus scans in `KeywordRetriever` with inverted posting lists while preserving bit-for-bit identical ranking (~12–15× faster hybrid keyword retrieval).
-- **Reciprocal Rank Fusion (`src/rag/hybrid_retriever.py`):** Replaced naive concatenation (`[*vector_docs, *keyword_docs]`) with `rrf_merge_documents()` so top keyword matches aren't buried behind tail vector candidates within the same authority tier.
-- **Authority ranking (`src/rag/retrieval_policy.py`):** Added `gpu`/`gpus`/`gres`/`offline nodes`/`maintenance`/`system status`/`research data`/help-request intents to `LOCAL_OPERATIONAL_RE`; boosted canonical Rutgers/Amarel docs unconditionally above staged `local_handcrafted` guides (stopping `azure_foundry_guide.md` and stale `ollama_guide.md` `--constraint="pascal|volta"` from outranking canonical docs); added `/publications.md` to low-signal Slurm demotions.
-- **Anti-hallucination & full-enumeration prompt guards (`src/rag/prompting.py`):** Forbade inventing any email/phone/URL not present verbatim in Retrieved evidence (targets `support_helpdesk` hallucination) and instructed enumerating every qualifying service/option from matched tables/lists (targets `google_unseen_30`).
-- Rebuilt `vector_index/full_corpus_20261208_v2` offline on laptop CPU (**714** deduplicated clean sources, **25,295** chunks) and validated both `v2` and `v1` manifests offline (`306/306` unit tests passing, `ruff` clean).
+- **Inverted-index BM25 (`src/rag/vector_store.py`):** Replaced per-query full-corpus scans in `KeywordRetriever` with inverted posting lists while preserving bit-for-bit identical ranking.
+- **Reciprocal Rank Fusion + local supplement (`src/rag/hybrid_retriever.py`):** Replaced naive concatenation (`[*vector_docs, *keyword_docs]`) with `rrf_merge_documents()`, plus local-group keyword supplementation when local-operational queries return zero local candidates globally.
+- **Authority ranking (`src/rag/retrieval_policy.py`):** Added `gpu`/`gpus`/`gres`/`offline nodes`/`maintenance`/`system status`/`research data`/help-request intents to `LOCAL_OPERATIONAL_RE`; boosted canonical Rutgers/Amarel docs unconditionally above staged `local_handcrafted` guides; added `/publications.md` to low-signal Slurm demotions.
+- **Anti-hallucination & full-enumeration prompt guards (`src/rag/prompting.py`):** Forbade inventing any email/phone/URL not present verbatim in Retrieved evidence and instructed enumerating every qualifying service/option from matched tables/lists.
+- **Zero-tunnel in-job acceptance mode (`scripts/deployment/hpc/submit_amarel_e2e.sh` & `run_amarel_full_corpus.sbatch`):** Added `--run-acceptance` so 130-Q runs execute directly on the GPU compute node over loopback (`127.0.0.1:8088`) and release the GPU automatically on exit.
+
+### Results — Iteration 2 (`20261208T193641Z`, Job `64950610` on `gpuk013`, `Qwen2.5-14B-Instruct` + `v2` + RRF + fast BM25)
+- **Executed:** 130 / 130 (0 skipped; zero SSH tunnel; completed cleanly in `27m35s`, `ExitCode 0:0`)
+- **Pass / Fail:** **120 passed / 10 failed** (+3 net over Iter 1, +7 over Iter 0; **4 failures fixed**: `support_helpdesk`, `slurm_maintenance_status_check`, `amarel_login_node_policy`, `support_owner_purchase_contact`; 1 regression: `amarel_home_quota_backups`)
+- **Zero-source positives:** **0** (**PASS**)
+- **Noise eliminated:** **0** archive/event hits (down from `24` → `2` → **`0`**), **0** PBS hits, **0** robotic `"Prerequisites:"` boilerplate, and positive rows lacking a Rutgers local source dropped from `30` → `27` → **`19`**.
+- **Speed breakthrough:**
+  - **Hybrid retrieval latency (p50):** **`92.4 ms`** (down **27.5×** from `2,541.6 ms` in Iter 1!)
+  - **TTFT (p50 / p95):** **`398 ms` / `2.06 s`** (down **7×** from `2.77 s` / `4.03 s` in Iter 1 — **PASS** `<= 15 s`)
+  - **End-to-end latency (p50 / p95):** **`6.41 s` / `17.08 s`** (down 21% p50 from `8.16 s` — **PASS** `<= 30 s`)
+- **Remaining 10 failures triage:**
+  - **5 semantically accurate answers failing brittle keyword checks:** `amarel_ssh_hostname_variants`, `research_data_onedrive_sensitive_limits`, `slurm_cpu_core_scaling_benchmark`, `support_onboarding`, `support_owned_resources_external_users`.
+  - **3 generation/synthesis errors on `Qwen2.5-14B` despite clean retrieval (target for Iter 3 model bake-off):** `google_unseen_30` (listed 3/4 services, omitted `OneDrive`), `research_data_over_5tb_services` (retrieved `research-data-finder.md` 3/3, omitted `Cloud Services`), `slurm_cancel_array_subset` (emitted `scancel 12345[1,3]` instead of `scancel 12345_[1,3]`).
+  - **2 minor retrieval/wording gaps:** `slurm_offline_nodes_sinfo` (`"nodes are offline"` didn't match `\boffline nodes?\b`), `amarel_home_quota_backups` (missed `100 GB`/weekly snapshot chunk); plus legacy `docs/google_sites_guide/cluster_user_guide.md` still contains an old `#SBATCH --constraint=pascal` snippet that surfaced on `slurm_request_gpu`.
 
 ---
 
 ## Comparison Table
 
-| Iteration | Date | Model (1× L40S 46 GB) | Index & Retrieval | Pass / 130 | Zero-Source | p50 / p95 Latency | p95 TTFT | Notes |
-| --- | --- | --- | --- | ---: | ---: | --- | --- | --- |
-| Iter 0 | 2026-12-08 | `Llama-3.1-8B-Instruct` | `v1` + `vector` (top 4) | `113 / 130` | `3` | `3.01 s / 6.01 s` | `2.67 s` | Baseline; offline 4× cap bug + archive/PBS noise + rigid prompt |
-| Iter 1 | 2026-12-08 | `Qwen2.5-14B-Instruct` | `v1` + `hybrid` (top 6) | `117 / 130` | `0` | `8.14 s / 16.13 s` | `4.03 s` | Zero-source gate PASSED; 5 failures fixed; much cleaner UI prose |
-| Iter 2 | Ready | `Qwen2.5-14B-Instruct` | `v2` (714 clean docs) + `hybrid` RRF + fast BM25 | _TBD_ | _TBD_ | _TBD_ | _TBD_ | Removes 414 noise files + Dec 8 Amarel doc + RRF + inverted-index BM25 + ranking/prompt fixes |
+| Iteration | Date | Model (1× L40S 46 GB) | Index & Retrieval | Pass / 130 | Zero-Source | Archive Hits | p50 Retrieval | p50 / p95 TTFT | p50 / p95 Latency |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| Iter 0 | 2026-12-08 | `Llama-3.1-8B-Instruct` | `v1` + `vector` (top 4) | `113 / 130` | `3` | `24` | N/A | `154 ms / 2.67 s` | `3.01 s / 6.01 s` |
+| Iter 1 | 2026-12-08 | `Qwen2.5-14B-Instruct` | `v1` + `hybrid` (top 6) | `117 / 130` | `0` | `2` | `2,542 ms` | `2.77 s / 4.03 s` | `8.16 s / 16.13 s` |
+| **Iter 2** | **2026-12-08** | **`Qwen2.5-14B-Instruct`** | **`v2` (714 docs) + RRF + fast BM25** | **`120 / 130`** | **`0`** | **`0`** | **`92.4 ms`** | **`398 ms / 2.06 s`** | **`6.41 s / 17.08 s`** |
